@@ -44,6 +44,30 @@ Never guess.
 If the photo is too dark or blurry to read, return {"retake": true, "reason": ""}.
 ```
 
+## Meal prompt
+
+- **v1:** "favor these items I have". Rejected: it built side dishes around the pantry, such as bacon-wrapped green beans as a dinner.
+- **v2 (current, accepted by John 2026-12-04):** complete meals first (protein, healthy fat, fiber), pantry items used only where they fit, cuisine mostly Italian, American and Mexican, and `items_used` limited to exact names from the confirmed list.
+
+```
+Suggest 10 {Breakfast | Lunch | Dinner} ideas.
+{Diet preset rule text}. Never use: {dislikes}.
+Cuisine: mostly Italian, American and Mexican. Only occasionally other European or Asian dishes.
+Each idea must be a complete meal, not a side dish: a solid protein, a source of healthy fat, and a source of fiber (vegetables or legumes), and it must fit the diet.
+Choose the best meals first. Then prefer ones that can use some of these items I have, where they fit naturally. Never force an item in. A meal may need several items I don't have.
+Items I have: {confirmed items}.
+items_used may only contain names copied exactly from my list. Everything else the meal needs goes in items_missing.
+Return JSON only, with each meal on its own line: {"meals": [{"name": "", "description": "", "items_used": [], "items_missing": []}]}.
+```
+
+**Diet presets** (one at a time):
+
+| Preset | Rule text |
+| --- | --- |
+| Keto | Diet: Keto. Very low carb, high fat. No grains, rice, pasta, bread, beans, potatoes or added sugar. |
+| Low-carb | Diet: Low-carb. Small portions of whole grains or beans are fine. No sugary foods, and no meals built around refined starches. |
+| No Diet | Diet: none. Favor meals built around a hearty carb base, such as rice, pasta, bread, potatoes, tortillas or beans, alongside the protein. |
+
 ## Findings
 
 - Food moved into unlabeled containers (flour, sugar in canisters) is not identifiable from a photo. The model correctly reports it under `could_not_identify`. Those items get added by hand on the confirm screen.
@@ -55,7 +79,7 @@ If the photo is too dark or blurry to read, return {"retake": true, "reason": ""
 These planned checks were not run. They are recorded here so they are not forgotten:
 
 - Missed-item counts per photo (only described, not counted).
-- Meal prompt quality for Breakfast, Lunch and Dinner.
+- Meal prompt v2 scored per meal type (would-cook counts, dislikes check). John accepted v2 on review.
 - Accuracy on photos shrunk to 1,568 px, the size the app will send.
 - Fridge_01 and Pantry_01 re-run on prompt v3.
 - The full set of about 10 photos (4 were run).
