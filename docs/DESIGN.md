@@ -1,0 +1,200 @@
+# Grocery Meal Planner: Design Plan
+
+Dec 4, 2026 · @John B
+
+## Goal
+
+Build a personal iPhone web app that turns photos of my fridge and pantry into meal options, then into a short shopping list I add to Walmart myself.
+
+**The problem:** the Walmart app already works well for lists and pickup. The annoying part is thinking up "what sounds good" and gathering every ingredient for those meals. I may disagree with meals AI simply assigns, so I want to choose from options.
+
+**Success:** I can open the app, update photos of the food I have, pick from meal ideas, and get a list of ingredients to shop for.
+
+**Context**
+
+- One user: me.
+- Walmart pickup every 2 weeks, sometimes weekly when I want fresh ingredients.
+- I build my list in the Walmart app today and will keep doing that.
+- I am a hobbyist developer using Python or JavaScript/TypeScript, on small projects.
+- This project favors efficiency and good AI use over audit trails.
+- Budget: willing to pay $5 to $20 a month if the app really does what I need. Start free where possible.
+- Development will happen in the Claude desktop app.
+
+## Requirements
+
+These are my requirements. Proposed design rules appear in later sections.
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| R1 | Upload photos of pantry and fridge FIRST, so meal ideas use up what I have | Most ideal, core flow |
+| R2 | Show a fixed list of several meal options that I choose from | Must |
+| R3 | Prefer random meal ideas, with a way to change up the selection | Must |
+| R4 | Diet presets built in: Keto, Low-carb, No Diet to start | Must |
+| R5 | Respect my dislikes | Must |
+| R6 | Set number of servings for each selected meal | Must |
+| R7 | Gather ingredients for the chosen meals | Must |
+| R8 | Use fridge and pantry photos to narrow the ingredient list | Must |
+| R9 | Remove items manually, such as a spice I know I have | Must |
+| R10 | Mark which meals I actually cooked, and assume their ingredients are used up (not always true) | Must |
+| R11 | When unsure, assume I DON'T have an item | Must, overrides convenience |
+| R12 | Give me a shopping list that I add to Walmart myself | Must |
+| R13 | Run easily on my iPhone as a web app | Must |
+
+**Not in version 1:** Walmart integration or automatic ordering, price and deal tracking, accounts for other people.
+
+## User flow and screens
+
+One planning session runs from photos to a copied Walmart list. Counts and defaults marked here are proposals.
+
+1. **Open and update photos.** Take or choose pantry and fridge photos. Skipping is allowed.
+2. **Confirm what was found.** AI lists the items. I untick mistakes and add anything missed. Unsure items start unticked.
+3. **Get meal options.** Pick Breakfast, Lunch or Dinner. About 10 complete-meal ideas for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing.
+4. **Change up the options.** "New ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. The list stays fixed until I ask.
+5. **Pick meals and set servings** for each one.
+6. **Review the shopping list.** Items the app thinks I have are moved to a separate, visible "Items on Hand" list, never dropped silently. "Buy it" moves one back. More photos can be added to narrow it further.
+7. **Trim by hand.** Tap "Have it" on a spice or anything else. Tap again to undo.
+8. **Copy the list** and add the items in the Walmart app. In v1.0, Copy copies the buy list exactly as shown.
+9. **Later, mark meals cooked.** Their ingredients come off the on-hand list. An optional "Still have any of these?" lets me add some back.
+
+| Screen | What it does |
+| --- | --- |
+| Kitchen | Photos, confirm items, view and edit what is on hand |
+| Ideas | Meal type (Breakfast, Lunch, Dinner), meal options, new ideas, pick, servings |
+| List | Shopping list, "Have it", Items on Hand with "Buy it", copy |
+| Cook | Chosen meals, mark cooked, undo |
+| Settings | Diet preset, dislikes, default servings |
+
+**Fresh ingredients (proposed):** flag perishable items on the list. When planning 2 weeks, suggest cooking those meals first, or split the list so week 2 fresh items go on a later pickup.
+
+## Architecture, AI use and data
+
+The iPhone talks only to my own small backend, which holds the API key and calls the AI.
+
+&#91;embedded content: app architecture · phone, backend, model, database\]
+
+| Part | Choice | Notes |
+| --- | --- | --- |
+| App | Plain HTML and JavaScript, added to the Home Screen | `index.html`, `app.js`. Shrinks photos on the phone before upload |
+| Backend | One Cloudflare Worker | `worker.js`. Serves the app, checks my passcode, calls the AI |
+| Database | Cloudflare D1 | `schema.sql`. Keeps data on the server, not only in the browser |
+| AI | One vision-capable model behind a single `callModel()` function | Swappable without touching the rest |
+
+**AI does the judgment work; plain code does the bookkeeping.**
+
+| AI call | Input | Output (structured JSON) |
+| --- | --- | --- |
+| Scan photos | Photos, area (fridge or pantry) | Item name, amount (enough, low, unsure), confidence |
+| Suggest meals | Meal type, confirmed items, diet, dislikes, hint, recent meals | Meal name, short description, items used, items missing |
+| Build ingredients | Chosen meals, confirmed items | Per-serving ingredients, matching on-hand item if any, perishable flag |
+
+Plain code scales servings, merges duplicate ingredients, subtracts on-hand items, applies cooked meals and saves everything. Mismatched units stay as separate lines. Ingredients are generated only for chosen meals, which saves tokens.
+
+**Data to store**
+
+| Table | Key fields |
+| --- | --- |
+| `settings` | diet, dislikes, default servings |
+| `inventory` | name, area, amount, source (photo or manual), confirmed date |
+| `meals` | name, meal type, ingredients, servings, status (option, chosen, cooked) |
+| `shopping_items` | name, quantity, unit, status (buy or have), meals needing it |
+
+**Diet presets** are short text rules sent with each request: Keto, Low-carb, No Diet. One preset at a time. No Diet favors meals built around a carb base. The rule text is in `docs/phase0-results.md`. Adding a preset means adding one entry. Any carb figures from AI are estimates.
+
+## Rules, errors and security
+
+The app removes something from my shopping list only when there is good evidence I have it.
+
+**On-hand rules (proposed to meet R10 and R11)**
+
+1. An item counts as on hand only after I confirm it from a photo or add it myself.
+2. Only items marked "enough" are skipped. "Low" or "unsure" stays on the list with a "check" note.
+3. A new scan of one area replaces that area's earlier photo items. Anything not seen again is treated as gone.
+4. Marking a meal cooked removes all its on-hand ingredients, including spices and oils.
+5. Undo restores them if I marked the wrong meal.
+6. Items bought at pickup count only after the next photo or manual add.
+
+**When things fail**
+
+- Check every AI response has the expected fields. Retry once, then show a plain error.
+- Never overwrite saved inventory or lists with a failed or empty response.
+- Check meal ingredients against my dislikes in code, in addition to asking the AI.
+- If a photo is too dark or blurry to read, ask for a retake.
+
+**Security, sized for one user**
+
+- API key stored as a Worker secret, never in the app or the code repository.
+- Passcode required on every backend request.
+- A spending limit or small prepaid balance on the AI account.
+- Photos are sent for scanning and not saved by my app. The AI provider's own retention terms still apply.
+
+## Build phases and tests
+
+Test the riskiest part, reading my photos, before building any screens.
+
+| Phase | Build | Done when |
+| --- | --- | --- |
+| 0. Prove the AI | No code. Run real photos through the exact app model in the Claude Console Playground, then meals. Results in `docs/phase0-results.md` | Item lists and meal ideas are good enough to be useful |
+| 1. Shell | Five screens with fake data, on the iPhone | I can click through a whole session from my Home Screen |
+| 2. Kitchen scan | Backend, passcode, database, photo scan | Confirmed items survive closing the app |
+| 3. Meals | Settings, meal options, new ideas, servings | Options respect diet and dislikes |
+| 4. List and cooked | Ingredients, subtraction, "Have it", copy, mark cooked | One real pickup planned end to end |
+| 5. Trial | Use it for 2 pickups | I decide whether it is worth paying for |
+
+**Tests that matter**
+
+- Same 10 photos through each candidate model: count missed items and invented items. Invented items are the worse error.
+- A disliked food never appears in a meal's ingredients, including in sauces.
+- A "low" or "unsure" item stays on the shopping list.
+- Two meals sharing an ingredient produce one correct total.
+- Changing servings from 2 to 4 doubles quantities.
+- Marking a meal cooked, then undo, restores the same inventory.
+- Rescanning the fridge does not erase pantry items.
+- With the network off or a bad AI reply, saved data is unchanged.
+- Large photos upload and process within the free plan's limits.
+
+## Cost
+
+Running the app should cost well under $1 a month in AI fees at the usage assumed below. Development in Claude draws on my Claude plan, separate from these fees.
+
+| Model that reads images | Input per 1M tokens | Output per 1M tokens | Estimated month |
+| --- | --- | --- | --- |
+| [Claude Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview) (prompts up to 100K tokens) | $0.10 | $0.50 | about $0.04 |
+| [Grok 4.3](https://docs.grok.com/developers/models/grok-4.3) (prompts up to 200K tokens) | $1.25 | $2.50 | about $0.40 |
+
+The estimate assumes 8 planning sessions a month, each 30,000 tokens in and 5,000 out. Photo token counts vary by model, so check the real usage after the first session. Prices checked December 4, 2026.
+
+- **Hosting:** the [Workers Free plan](https://developers.cloudflare.com/workers/platform/pricing/) lists 100,000 requests a day, 10 ms CPU time per request, and D1 with 5 GB storage.
+- **Development:** a Claude [project uses the plan's limits faster](https://code.claude.com/docs/en/claude-projects) than a single session does.
+
+## Open decisions
+
+| Question | Default until I decide |
+| --- | --- |
+| Which AI model runs the app? | Decided: Claude Haiku 5.5 (Phase 0). Grok dropped |
+| Are any dislikes actually allergies? | Treated as dislikes. AI must not be relied on for allergy safety |
+| What does Low-carb or Keto mean in daily carbs? | No numeric limit, text rule only |
+| Should manual "Have it" items expire? | Ask me to reconfirm after 30 days |
+| Dinners only, or breakfast and lunch too? | Decided: I pick Breakfast, Lunch or Dinner each time |
+
+## Handoff to Claude
+
+Export this doc as Markdown, name it `DESIGN.md`, and add it to the Context box of a Grocery App project in the Claude desktop app. After creating the project, paste the text below into its [project instructions](https://code.claude.com/docs/en/claude-projects).
+
+```markdown
+Read DESIGN.md before planning or coding.
+
+- Personal iPhone web app, one user.
+- Plain HTML and JavaScript, one Cloudflare Worker, D1. Keep files few and small.
+- All model calls go through callModel().
+- Never put API keys in client code or the repository.
+- When unsure whether an item is on hand, keep it on the shopping list.
+- Validate AI output. Never overwrite saved data with a failed response.
+- Build one phase at a time and stop for my review.
+- I am a hobbyist: explain decisions, and say what to test.
+- Ask me about anything unclear before writing code.
+- Check current official docs for APIs and limits. Do not guess.
+```
+
+First message in the project:
+
+> Read DESIGN.md. Do not write code yet. Plan Phase 0 and Phase 1, and ask me your questions first.

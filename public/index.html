@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2f6b3a">
+  <title>Grocery</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-180.png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <style>
+    :root {
+      --green: #2f6b3a;
+      --bg: #f6f6f3;
+      --card: #ffffff;
+      --text: #1d1d1b;
+      --muted: #6b6b66;
+      --line: #e2e2dc;
+      --warn: #a15c00;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 17px/1.4 -apple-system, system-ui, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      /* Keep content clear of the notch and the Home bar. */
+      padding: env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom));
+    }
+    header { padding: 12px 16px 4px; }
+    h1 { font-size: 24px; margin: 0; }
+    h2 { font-size: 17px; margin: 20px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+    main { padding: 0 16px 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 8px 0; }
+    .row { display: flex; align-items: center; gap: 10px; }
+    .row > .grow { flex: 1; min-width: 0; }
+    .muted { color: var(--muted); font-size: 15px; }
+    .check { color: var(--warn); font-size: 14px; font-weight: 600; }
+    .fake { background: #fff6d6; border: 1px solid #ecd98a; border-radius: 8px; padding: 6px 10px; font-size: 14px; margin: 8px 0; }
+    button, select, input[type=text], input[type=number], textarea {
+      font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: 10px 12px; background: #fff; color: var(--text);
+    }
+    button { min-height: 44px; cursor: pointer; }
+    button.primary { background: var(--green); color: #fff; border-color: var(--green); width: 100%; }
+    button.small { min-height: 36px; padding: 6px 10px; font-size: 15px; }
+    input[type=checkbox] { width: 24px; height: 24px; }
+    input[type=text] { width: 100%; }
+    textarea { width: 100%; min-height: 80px; }
+    .seg { display: flex; gap: 6px; margin: 8px 0; }
+    .seg button { flex: 1; }
+    .seg button[aria-pressed=true] { background: var(--green); color: #fff; border-color: var(--green); }
+    .thumb { max-width: 100%; max-height: 200px; border-radius: 10px; display: block; margin: 8px 0; }
+    nav {
+      position: fixed; left: 0; right: 0; bottom: 0; display: flex;
+      background: #fff; border-top: 1px solid var(--line);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    nav a { flex: 1; text-align: center; padding: 12px 0; color: var(--muted); text-decoration: none; font-size: 14px; }
+    nav a[aria-current=page] { color: var(--green); font-weight: 700; }
+    #toast { position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); background: #1d1d1b; color: #fff; padding: 12px; border-radius: 10px; display: none; }
+  </style>
+</head>
+<body>
+  <header><h1 id="title">Kitchen</h1></header>
+  <main id="screen"></main>
+  <div id="toast" role="status"></div>
+  <nav>
+    <a href="#kitchen">Kitchen</a>
+    <a href="#ideas">Ideas</a>
+    <a href="#list">List</a>
+    <a href="#cook">Cook</a>
+    <a href="#settings">Settings</a>
+  </nav>
+  <script src="app.js"></script>
+</body>
+</html>

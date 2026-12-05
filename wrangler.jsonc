@@ -1,0 +1,9 @@
+// Cloudflare config. Phase 1 serves only the static files in ./public.
+// Phase 2 adds "main": "worker.js" and the D1 database binding.
+{
+  "name": "grocery-app",
+  "compatibility_date": "2026-12-04",
+  "assets": {
+    "directory": "./public"
+  }
+}
