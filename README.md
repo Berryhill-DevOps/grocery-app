@@ -34,7 +34,15 @@ npx wrangler login
 npx wrangler deploy
 ```
 
-Wrangler prints the `workers.dev` address. On your iPhone, open it in Safari, tap Share, then Add to Home Screen.
+Wrangler prints the `workers.dev` address.
+
+### Update and redeploy (PowerShell)
+
+```
+cd $HOME\Desktop\grocery-app
+git pull
+npx wrangler deploy
+``` On your iPhone, open it in Safari, tap Share, then Add to Home Screen.
 
 ## Phase 1 tests (on the iPhone)
 
