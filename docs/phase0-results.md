@@ -13,14 +13,14 @@
 
 | Photo | Prompt | Items listed | Marked "enough" | Invented "enough" | John's notes |
 | --- | --- | --- | --- | --- | --- |
-| Fridge_01 | v1 | 18 | 9 | 0 | Some items missed. Most "unsure" items were correct |
+| Fridge_01 | v1 | 18 | 9 | 1 | Celery was listed as "asparagus" (enough, 0.6). John caught it on review. Some items missed. Most "unsure" items were correct |
 | Pantry_01 | v1 | 18 | 14 | 0 | No concerning invented items. "Unsure" items were hard to see |
 | Pantry_02* | v2 | 14 | 1 | not scored | Output messier. 13 of 14 items "unsure" |
 | Pantry_03 | v3 | 9 (+8 could not identify) | 7 | 0 | All 7 "enough" items correct |
 
 \* Photo name assumed; it was not labeled when sent.
 
-**Key result:** zero invented "enough" items across all scored photos. That is the error that would wrongly drop an item from the shopping list (R11).
+**Key result:** 1 misidentified "enough" item across 3 scored photos (celery read as asparagus, confidence 0.6). John caught it on the confirm step. This is why the scan stays a draft until John confirms it: a misread "enough" item is the error that would wrongly drop an item from the shopping list (R11).
 
 ## Prompt history
 
