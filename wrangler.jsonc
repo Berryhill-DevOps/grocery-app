@@ -1,9 +1,28 @@
-// Cloudflare config. Phase 1 serves only the static files in ./public.
-// Phase 2 adds "main": "worker.js" and the D1 database binding.
 {
   "name": "grocery-app",
+  "main": "worker.js",
   "compatibility_date": "2026-12-04",
+
+  // The app's pages (public/) load straight from Cloudflare.
+  // Only /api/... requests run worker.js first.
   "assets": {
-    "directory": "./public"
-  }
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // The D1 database. The ID is not a secret: it only works with your
+  // Cloudflare login. Secrets (API key, passcode) are set with
+  // `npx wrangler secret put`, never in this file.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "grocery-app",
+      "database_id": "REPLACE_WITH_DATABASE_ID"
+    }
+  ],
+
+  // Keeps the Worker's log lines (scans, saves, refused requests) so you
+  // can read them in the Cloudflare dashboard.
+  "observability": { "enabled": true }
 }

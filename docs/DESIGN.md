@@ -46,10 +46,10 @@ These are my requirements. Proposed design rules appear in later sections.
 
 One planning session runs from photos to a copied Walmart list. Counts and defaults marked here are proposals.
 
-1. **Open and update photos.** Take or choose fridge, freezer and pantry photos. Skipping is allowed. Cancel on the confirm step discards a scan and saves nothing.
-2. **Confirm what was found.** AI lists the items. I deselect mistakes and add anything missed. Unsure items start deselected.
+1. **Open and update photos.** Pick an area (Fridge, Freezer or Pantry), then take or choose up to 5 photos of it at once. Skipping is allowed. Each photo is read separately and the results are combined into one review pop-up: an item seen in two photos shows once, and if the photos disagree on the amount, the less certain one wins (unsure, then low, then enough). Photos that can't be read are dropped with the note "Unable to read photo(s). Unread photos were disregarded." Cancel discards the scan and saves nothing.
+2. **Confirm what was found.** The review opens as a pop-up. AI lists the items. I deselect mistakes and add anything missed. Unsure items start deselected.
 3. **Get meal options.** Pick Breakfast, Lunch or Dinner. About 10 complete-meal ideas for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing.
-4. **Change up the options.** "Generate New Ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 1 minute with a countdown (Phase 2: the Worker enforces the same limit). The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
+4. **Change up the options.** "Generate New Ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 1 minute with a countdown (Phase 3: the Worker enforces the same limit). The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
 5. **Pick meals and set servings** for each one.
 6. **Review the shopping list.** Items the app thinks I have are moved to a separate, visible "Items on Hand" list, never dropped silently. "Buy it" moves one back. More photos can be added to narrow it further.
 7. **Trim by hand.** Tap "Have it" on a spice or anything else. Tap again to undo.
@@ -58,7 +58,7 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 
 | Screen | What it does |
 | --- | --- |
-| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), manual add with a location choice, then Upload Photo and the confirm step |
+| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), manual add with a location choice, then Upload Photo. The confirm step is a pop-up that only Cancel or Confirm closes |
 | Ideas | Meal type (Breakfast, Lunch, Dinner), diet filter, hint, Generate New Ideas, pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy |
 | Cook | The Current Period: picked meals, mark cooked, undo, and "Start a new Period" |
@@ -76,7 +76,7 @@ The iPhone talks only to my own small backend, which holds the API key and calls
 
 | Part | Choice | Notes |
 | --- | --- | --- |
-| App | Plain HTML and JavaScript, added to the Home Screen | `index.html`, `app.js`. Shrinks photos on the phone before upload |
+| App | Plain HTML and JavaScript, added to the Home Screen | `index.html`, `app.js`. Shrinks photos on the phone to a 1,568 px long edge (JPEG) before upload, the size Claude reads without resizing |
 | Backend | One Cloudflare Worker | `worker.js`. Serves the app, checks my passcode, calls the AI |
 | Database | Cloudflare D1 | `schema.sql`. Keeps data on the server, not only in the browser |
 | AI | One vision-capable model behind a single `callModel()` function | Swappable without touching the rest |
@@ -85,7 +85,7 @@ The iPhone talks only to my own small backend, which holds the API key and calls
 
 | AI call | Input | Output (structured JSON) |
 | --- | --- | --- |
-| Scan photos | Photos, area (fridge or pantry) | Item name, amount (enough, low, unsure), confidence |
+| Scan photos | One photo per call, area (fridge, freezer or pantry) | Item name, amount (enough, low, unsure), confidence |
 | Suggest meals | Meal type, confirmed items, diet, dislikes, hint, recent meals | Meal name, short description, items used, items missing |
 | Build ingredients | Chosen meals, confirmed items | Per-serving ingredients, matching on-hand item if any, perishable flag |
 
@@ -96,7 +96,7 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 | Table | Key fields |
 | --- | --- |
 | `settings` | diet, dislikes, default servings |
-| `inventory` | name, area (fridge, freezer, pantry), amount, source (photo or manual), confirmed date |
+| `inventory` | name, area (fridge, freezer, pantry), amount, source (photo or manual), confirmed time (UTC). One row per name per area |
 | `meals` | name, meal type, ingredients, servings, status (option, chosen, cooked) |
 | `shopping_items` | name, quantity, unit, status (buy or have), meals needing it |
 
@@ -117,7 +117,8 @@ The app removes something from my shopping list only when there is good evidence
 
 **When things fail**
 
-- Check every AI response has the expected fields. Retry once, then show a plain error.
+- Check every AI response has the expected fields. Retry once, then show a plain error. An unexpected amount is saved as "unsure" (R11).
+- A scan saves nothing. Only Confirm writes, as one all-or-nothing database batch.
 - Never overwrite saved inventory or lists with a failed or empty response.
 - Check meal ingredients against my dislikes in code, in addition to asking the AI.
 - If a photo is too dark or blurry to read, ask for a retake.
@@ -125,7 +126,8 @@ The app removes something from my shopping list only when there is good evidence
 **Security, sized for one user**
 
 - API key stored as a Worker secret, never in the app or the code repository.
-- Passcode required on every backend request.
+- Passcode required on every backend request, compared in constant time. It is typed once per phone and remembered there. If the secret is missing, every request is refused.
+- Each scan, save, removal and refused request writes one log line (Workers Logs) with the time, area, item counts and tokens used. The passcode, API key and photos are never logged.
 - A spending limit or small prepaid balance on the AI account.
 - Photos are sent for scanning and not saved by my app. The AI provider's own retention terms still apply.
 
@@ -137,8 +139,8 @@ Test the riskiest part, reading my photos, before building any screens.
 | --- | --- | --- |
 | 0. Prove the AI | No code. Run real photos through the exact app model in the Claude Console Playground, then meals. Results in `docs/phase0-results.md` | Item lists and meal ideas are good enough to be useful |
 | 1. Shell | Five screens with fake data, on the iPhone | I can click through a whole session from my Home Screen |
-| 2. Kitchen scan | Backend, passcode, database, photo scan | Confirmed items survive closing the app |
-| 3. Meals | Settings, meal options, new ideas, servings | Options respect diet and dislikes |
+| 2. Kitchen scan | Backend, passcode, database, photo scan. Ideas, List and Cook stay on fake data, and marking a meal cooked doesn't change the saved kitchen yet | Confirmed items survive closing the app |
+| 3. Meals | Settings, meal options, new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown | Options respect diet and dislikes |
 | 4. List and cooked | Ingredients, subtraction, "Have it", copy, mark cooked | One real pickup planned end to end |
 | 5. Trial | Use it for 2 pickups | I decide whether it is worth paying for |
 

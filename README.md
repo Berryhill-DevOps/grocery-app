@@ -2,49 +2,96 @@
 
 A personal iPhone web app: fridge and pantry photos, then meal ideas, then a shopping list to add to Walmart by hand. The design is in [docs/DESIGN.md](docs/DESIGN.md). The AI test results are in [docs/phase0-results.md](docs/phase0-results.md).
 
-## Status: Phase 1 (clickable shell)
+## Status: Phase 2 (kitchen scan)
 
-Five screens with fake data. No backend, no AI calls, no passcode, nothing saved. Reloading resets everything. Photos you pick stay on the phone.
+The Kitchen is real: photos are read by Claude Haiku 5.5 through the Worker, and what you confirm is saved in Cloudflare D1. Ideas, List and Cook still use fake data until Phases 3 and 4.
 
 | File | What it is |
 | --- | --- |
 | `public/index.html` | The page and its styles |
-| `public/app.js` | Screens, fake data, and the `api` object that Phase 2 connects to the Worker |
+| `public/app.js` | Screens, photo shrinking, and the `api` object that talks to the Worker |
 | `public/manifest.webmanifest`, `public/icon-180.png` | Home Screen name and icon |
-| `wrangler.jsonc` | Cloudflare config: serves the `public` folder |
+| `worker.js` | The backend: passcode check, `callModel()`, photo scan, inventory |
+| `schema.sql` | The database table |
+| `wrangler.jsonc` | Cloudflare config: static files, the Worker, the D1 database, logs |
 
-## Run it on your PC
+Secrets are never in this repository. They live in Cloudflare:
 
-From the repo folder:
+| Secret | What it is |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Your Anthropic API key |
+| `APP_PASSCODE` | The passcode you type once on the iPhone. Use 12 or more characters: there is no lockout after wrong guesses, but each one is logged |
 
-```
-npx wrangler dev
-```
+## One-time setup for Phase 2 (PowerShell)
 
-Then open http://localhost:8787. Any static file server pointed at `public` also works, for example VS Code's Live Server.
-
-## Deploy to Cloudflare
-
-Option A, from GitHub (no local tools): connect this repository with Cloudflare's [GitHub integration](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/) so each push deploys. Cloudflare's docs don't say whether private repositories work; if they don't, use option B.
-
-Option B, from your PC:
+Step 1, create the database:
 
 ```
-npx wrangler login
+cd $HOME\Desktop\grocery-app
+git fetch
+git checkout phase-2-worker
+npx wrangler d1 create grocery-app
+```
+
+If Wrangler offers to add the database to your config for you, answer **No**. Copy the `database_id` it prints and send it to Claude, which commits it to `wrangler.jsonc`. The ID is not a secret.
+
+Step 2, after that commit:
+
+```
+cd $HOME\Desktop\grocery-app
+git pull
+npx wrangler d1 execute grocery-app --remote --file=./schema.sql
+npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put APP_PASSCODE
 npx wrangler deploy
 ```
 
-Wrangler prints the `workers.dev` address.
+Each `secret put` asks you to paste the value. It isn't shown on screen or saved in any file.
 
-### Update and redeploy (PowerShell)
+## Update and redeploy (PowerShell)
 
 ```
 cd $HOME\Desktop\grocery-app
 git pull
 npx wrangler deploy
-``` On your iPhone, open it in Safari, tap Share, then Add to Home Screen.
+```
 
-## Phase 1 tests (on the iPhone)
+On your iPhone, open the app from the Home Screen. To install it the first time, open the `workers.dev` address in Safari, tap Share, then Add to Home Screen.
+
+## See what happened (logs)
+
+Cloudflare dashboard > Workers & Pages > grocery-app > Logs. Each scan, save, removal and refused request is one line, with the area, item counts and tokens used. The passcode, API key and photos are never logged.
+
+## Run it on your PC (optional)
+
+Create a file named `.dev.vars` in the repo folder (it is in `.gitignore`, so it is never committed):
+
+```
+APP_PASSCODE=pick-a-test-passcode
+ANTHROPIC_API_KEY=your-key
+```
+
+Then:
+
+```
+npx wrangler d1 execute grocery-app --local --file=./schema.sql
+npx wrangler dev
+```
+
+Open http://localhost:8787. This uses a local copy of the database, not your real one, but real AI calls still cost money.
+
+## Phase 2 tests (on the iPhone)
+
+- [ ] First open asks for the passcode. A wrong one says "Wrong passcode. Try again." The right one opens the Kitchen, and it isn't asked again after closing the app.
+- [ ] Scan one fridge photo. The items are real, from your photo. Confirm, close the app fully, reopen: they are still there.
+- [ ] Scan 2 or 3 photos of one area at once. One review pop-up shows all photos, and an item seen in two photos appears once.
+- [ ] A very dark photo (lens covered) shows "Unable to read photo(s). Unread photos were disregarded."
+- [ ] Rescanning the fridge replaces earlier fridge photo items only. Manual items and the freezer and pantry don't change.
+- [ ] Add and remove an item by hand. Both survive closing the app.
+- [ ] In Airplane Mode, Confirm shows "Can't reach the server…" and the pop-up stays open. Nothing changes.
+- [ ] Cloudflare Logs show a "scan" line with the token counts for your scans.
+
+## Phase 1 tests (still apply)
 
 - [ ] Opens from the Home Screen icon, full screen, without Safari's address bar.
 - [ ] A whole session works without a dead end: photo, confirm, ideas, pick, servings, list, copy, cook, undo.
