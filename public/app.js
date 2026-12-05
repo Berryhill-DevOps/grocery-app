@@ -259,7 +259,7 @@ const screens = {
     if (s) {
       html += `<h2>Confirm ${AREA_LABEL[s.area]} Contents</h2><div class="card">`;
       if (s.photoUrl) html += `<img class="thumb" src="${s.photoUrl}" alt="Your photo">`;
-      html += `<p class="muted">This is a draft. Deselect mistakes, fix names, add anything missed, then confirm.</p>`;
+      html += `<p class="muted">Review contents below. Uncheck any items that don't belong, correct the names if desired, add any items missed, then select Confirm.</p>`;
       s.items.forEach((item, i) => {
         html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
           <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
