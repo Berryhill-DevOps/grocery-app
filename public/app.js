@@ -255,24 +255,6 @@ const screens = {
       <input type="file" accept="image/*" id="photo">
       <p class="muted">Take or choose a photo.</p></div>`;
 
-    const s = state.scan;
-    if (s) {
-      html += `<h2>Confirm ${AREA_LABEL[s.area]} Contents</h2><div class="card">`;
-      if (s.photoUrl) html += `<img class="thumb" src="${s.photoUrl}" alt="Your photo">`;
-      html += `<p class="muted">Review contents below. Uncheck any items that don't belong, correct the names if desired, add any items missed, then select Confirm.</p>`;
-      s.items.forEach((item, i) => {
-        html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
-          <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
-          <span class="muted">${item.amount}</span></div>`;
-      });
-      if (s.could_not_identify.length) {
-        html += `<p class="muted"><strong>Could not identify:</strong> ${s.could_not_identify.map(esc).join('; ')}</p>`;
-      }
-      html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
-          <button class="small" data-action="scan-add">Add</button></div>
-        <div class="buttons"><button data-action="scan-cancel">Cancel</button>
-          <button class="primary" data-action="scan-confirm">Confirm</button></div></div>`;
-    }
     return html;
   },
 
@@ -364,6 +346,28 @@ const screens = {
 
 // Pop-up sheets drawn over the current screen.
 function overlay() {
+  // After a photo is chosen, the scan review opens as a pop-up. Tapping
+  // outside it does nothing: only Cancel or Confirm close it.
+  const s = state.scan;
+  if (s) {
+    let html = '';
+    html += `<div class="overlay"><div class="sheet" data-sheet><h2>Confirm ${AREA_LABEL[s.area]} Contents</h2><div class="card">`;
+    if (s.photoUrl) html += `<img class="thumb" src="${s.photoUrl}" alt="Your photo">`;
+    html += `<p class="muted">Review contents below. Uncheck any items that don't belong, correct the names if desired, add any items missed, then select Confirm.</p>`;
+    s.items.forEach((item, i) => {
+      html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
+        <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
+        <span class="muted">${item.amount}</span></div>`;
+    });
+    if (s.could_not_identify.length) {
+      html += `<p class="muted"><strong>Could not identify:</strong> ${s.could_not_identify.map(esc).join('; ')}</p>`;
+    }
+    html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
+        <button class="small" data-action="scan-add">Add</button></div>
+      <div class="buttons"><button data-action="scan-cancel">Cancel</button>
+        <button class="primary" data-action="scan-confirm">Confirm</button></div></div></div></div>`;
+    return html;
+  }
   if (state.detailId !== null) {
     const m = findMeal(state.detailId);
     const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
@@ -518,7 +522,13 @@ function currentScreen() {
 function render() {
   const name = currentScreen();
   $('#title').textContent = name[0].toUpperCase() + name.slice(1);
+  // Keep the pop-up's scroll position when it redraws (for example after
+  // selecting a checkbox), so the list doesn't jump back to the top.
+  const oldSheet = $('.sheet');
+  const scroll = oldSheet ? oldSheet.scrollTop : 0;
   $('#screen').innerHTML = screens[name]() + overlay();
+  const newSheet = $('.sheet');
+  if (newSheet) newSheet.scrollTop = scroll;
   document.querySelectorAll('nav a').forEach(a => {
     if (a.getAttribute('href') === '#' + name) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
