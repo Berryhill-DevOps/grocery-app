@@ -47,7 +47,7 @@ These are my requirements. Proposed design rules appear in later sections.
 One planning session runs from photos to a copied Walmart list. Counts and defaults marked here are proposals.
 
 1. **Open and update photos.** Take or choose fridge, freezer and pantry photos. Skipping is allowed. Cancel on the confirm step discards a scan and saves nothing.
-2. **Confirm what was found.** AI lists the items. I untick mistakes and add anything missed. Unsure items start unticked.
+2. **Confirm what was found.** AI lists the items. I deselect mistakes and add anything missed. Unsure items start deselected.
 3. **Get meal options.** Pick Breakfast, Lunch or Dinner. About 10 complete-meal ideas for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing.
 4. **Change up the options.** "Generate New Ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 1 minute with a countdown (Phase 2: the Worker enforces the same limit). The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
 5. **Pick meals and set servings** for each one.

@@ -128,6 +128,8 @@ const state = {
   manualArea: 'fridge',     // location for a hand-added item
   manualOpen: false,        // location options show while the field is in use
   manualText: '',           // kept so a redraw doesn't wipe what was typed
+  manualKeep: false,        // true while a location button is being tapped
+  refocusManual: false,
   hint: '',
   scan: null,               // draft: { area, photoUrl, items: [{name, amount, ticked}], could_not_identify }
   mealType: 'Dinner',
@@ -255,9 +257,9 @@ const screens = {
 
     const s = state.scan;
     if (s) {
-      html += `<h2>Confirm what was found (${AREA_LABEL[s.area]})</h2><div class="card">`;
+      html += `<h2>Confirm ${AREA_LABEL[s.area]} Contents</h2><div class="card">`;
       if (s.photoUrl) html += `<img class="thumb" src="${s.photoUrl}" alt="Your photo">`;
-      html += `<p class="muted">This is a draft. Untick mistakes, fix names, add anything missed, then confirm.</p>`;
+      html += `<p class="muted">This is a draft. Deselect mistakes, fix names, add anything missed, then confirm.</p>`;
       s.items.forEach((item, i) => {
         html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
           <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
@@ -287,13 +289,13 @@ const screens = {
       <p class="muted" id="cooldown">${wait ? `Available again in ${wait}s` : ''}</p>`;
 
     if (!ids.length) {
-      html += `<p class="muted">No ideas yet for ${esc(state.diet)} ${esc(state.mealType.toLowerCase())}. Tap Generate New Ideas.</p>`;
+      html += `<p class="muted">Tap Generate New Ideas to find new meals!</p>`;
     }
     for (const id of ids) {
       const m = findMeal(id);
       const picked = chosenEntry(m.id);
       html += `<div class="card tap" data-action="detail" data-id="${m.id}"><div class="row"><div class="grow"><strong>${esc(m.name)}</strong>
-          <div class="muted">${m.main_ingredients.map(esc).join(', ')} · Missing: ${m.items_missing.length}</div></div>
+          <div class="muted">${m.main_ingredients.map(esc).join(', ')} · Missing Ingredients: ${m.items_missing.length}</div></div>
           <button class="small" data-action="pick" data-id="${m.id}">${picked ? 'Picked ✓' : 'Pick'}</button></div>`;
       if (picked) {
         html += `<div class="row"><span class="grow muted">Servings</span>
@@ -334,7 +336,7 @@ const screens = {
     if (state.stillHave !== null) {
       const c = state.chosen[state.stillHave];
       html += `<div class="card"><strong>Still have any of these?</strong>
-        <p class="muted">Marking ${esc(c.meal.name)} cooked removed these from On hand. Tick any you still have.</p>`;
+        <p class="muted">Marking ${esc(c.meal.name)} cooked removed these from On hand. Select any you still have.</p>`;
       c.removed.forEach((item, i) => {
         html += `<label class="row"><input type="checkbox" class="still-have" data-i="${i}"> ${esc(item.name)}</label>`;
       });
@@ -370,7 +372,7 @@ function overlay() {
       <h3>${esc(m.name)}</h3><p class="muted">${esc(m.description)}</p>
       <h2>All ingredients</h2><ul>${have}${need}</ul>
       <h2>Missing (${m.items_missing.length})</h2>
-      <p>${m.items_missing.length ? m.items_missing.map(esc).join(', ') : 'Nothing. You have everything.'}</p>
+      ${m.items_missing.length ? `<ul>${need}</ul>` : '<p>Nothing. You have everything.</p>'}
       <button class="primary" data-action="close-sheet">Close</button></div></div>`;
   }
   if (state.periodStep === 'confirm') {
@@ -383,8 +385,9 @@ function overlay() {
     const rows = uncooked.map(({ c, i }) =>
       `<label class="row"><input type="checkbox" class="carry" data-i="${i}"> ${esc(c.meal.name)}</label>`).join('');
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Carry over uncooked meals?</h3>
-      ${uncooked.length ? `<p class="muted">Tick any to keep. Their ingredients go on the list as "check".</p>${rows}` : '<p class="muted">Every meal was cooked.</p>'}
-      <p><button class="primary" data-action="period-carry">Start new Period</button></p></div></div>`;
+      ${uncooked.length ? `<p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}` : '<p class="muted">Every meal was cooked.</p>'}
+      <div class="buttons"><button data-action="period-cancel">Cancel</button>
+        <button class="primary" data-action="period-carry">Start new Period</button></div></div></div>`;
   }
   return '';
 }
@@ -395,7 +398,7 @@ function overlay() {
 
 const actions = {
   'upload-area': el => { state.uploadArea = el.dataset.area; },
-  'manual-area': el => { state.manualArea = el.dataset.area; state.manualOpen = true; },
+  'manual-area': el => { state.manualArea = el.dataset.area; state.manualOpen = true; state.refocusManual = true; },
   'scan-tick': el => { state.scan.items[el.dataset.i].ticked = el.checked; },
   'scan-add': () => {
     const input = $('#scan-add');
@@ -552,6 +555,10 @@ document.addEventListener('click', async e => {
   if (!action) return;
   await action(el);
   render();
+  if (state.refocusManual) {
+    state.refocusManual = false;
+    $('#inv-add').focus();
+  }
 });
 
 document.addEventListener('focusin', e => {
@@ -560,6 +567,20 @@ document.addEventListener('focusin', e => {
     state.manualOpen = true;
     $('#manual-areas').style.display = 'block';
   }
+});
+
+// Hide the location options when the field loses focus, unless the tap
+// that caused it is on a location button or Add. pointerdown fires before
+// the field loses focus, so the flag is set in time.
+document.addEventListener('pointerdown', e => {
+  state.manualKeep = Boolean(e.target.closest('#manual-areas, [data-action=inv-add]'));
+});
+
+document.addEventListener('focusout', e => {
+  if (e.target.id !== 'inv-add') return;
+  if (state.manualKeep) { state.manualKeep = false; return; }
+  state.manualOpen = false;
+  $('#manual-areas').style.display = 'none';
 });
 
 document.addEventListener('input', e => {
