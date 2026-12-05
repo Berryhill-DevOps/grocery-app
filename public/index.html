@@ -40,7 +40,8 @@
     button, select, input[type=text], input[type=number], textarea {
       font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: 10px 12px; background: #fff; color: var(--text);
     }
-    button { min-height: 44px; cursor: pointer; }
+    /* touch-action: manipulation stops double-tap zoom on fast taps (like "+"); pinch-zoom still works. */
+    button { min-height: 44px; cursor: pointer; touch-action: manipulation; }
     button.primary { background: var(--green); color: #fff; border-color: var(--green); width: 100%; }
     button.small { min-height: 36px; padding: 6px 10px; font-size: 15px; }
     input[type=checkbox] { width: 24px; height: 24px; }
