@@ -1,0 +1,6 @@
+# Local secrets for `wrangler dev` (Phase 2). Never commit these.
+.dev.vars
+.env
+# Wrangler and Node working folders
+.wrangler/
+node_modules/

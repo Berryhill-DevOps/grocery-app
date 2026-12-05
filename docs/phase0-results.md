@@ -1,0 +1,89 @@
+# Phase 0 results: proving the AI
+
+**Decision (2026-12-04, John):** Claude Haiku 5.5 (`claude-haiku-5-5`) runs the app. Phase 0 is closed.
+
+## Method
+
+- Tool: Claude Console Playground, one fresh conversation per photo.
+- Model: Claude Haiku 5.5. Claude Sonnet 5.5 was the backup and was not needed.
+- Photos: taken on John's iPhone. Photos and answer keys stay off the repo.
+- Scoring: John reviewed each list against what was really in the photo.
+
+## Results
+
+| Photo | Prompt | Items listed | Marked "enough" | Invented "enough" | John's notes |
+| --- | --- | --- | --- | --- | --- |
+| Fridge_01 | v1 | 18 | 9 | 1 | Celery was listed as "asparagus" (enough, 0.6). John caught it on review. Some items missed. Most "unsure" items were correct |
+| Pantry_01 | v1 | 18 | 14 | 0 | No concerning invented items. "Unsure" items were hard to see |
+| Pantry_02* | v2 | 14 | 1 | not scored | Output messier. 13 of 14 items "unsure" |
+| Pantry_03 | v3 | 9 (+8 could not identify) | 7 | 0 | All 7 "enough" items correct |
+
+\* Photo name assumed; it was not labeled when sent.
+
+**Key result:** 1 misidentified "enough" item across 3 scored photos (celery read as asparagus, confidence 0.6). John caught it on the confirm step. This is why the scan stays a draft until John confirms it: a misread "enough" item is the error that would wrongly drop an item from the shopping list (R11).
+
+## Prompt history
+
+- **v1:** items with name, amount (enough, low, unsure) and confidence. Listed unknown things as fake items, such as "unidentified box".
+- **v2:** added a `could_not_identify` list with locations and reworded the amount rule. Retired: harder to read, and almost every item came back "unsure".
+- **v3 (current):** v1 plus a short `could_not_identify` list of plain descriptions, one entry per line.
+
+```
+This photo shows my {fridge | pantry}. List every food item you can clearly see.
+Return JSON only, with each entry on its own line, in this shape:
+{"items": [
+  {"name": "", "amount": "enough|low|unsure", "confidence": 0.0}
+],
+"could_not_identify": [
+  "short description"
+]}
+Use plain grocery names ("cheddar cheese", not a brand).
+If you cannot tell how much of an item is left, mark it "unsure".
+If you cannot tell what an item is at all, put a short description in could_not_identify, not in items.
+Never guess.
+If the photo is too dark or blurry to read, return {"retake": true, "reason": ""}.
+```
+
+## Meal prompt
+
+- **v1:** "favor these items I have". Rejected: it built side dishes around the pantry, such as bacon-wrapped green beans as a dinner.
+- **v2 (current, accepted by John 2026-12-04):** complete meals first (protein, healthy fat, fiber), pantry items used only where they fit, cuisine mostly Italian, American and Mexican, and `items_used` limited to exact names from the confirmed list.
+
+```
+Suggest 10 {Breakfast | Lunch | Dinner} ideas.
+{Diet preset rule text}. Never use: {dislikes}.
+Cuisine: mostly Italian, American and Mexican. Only occasionally other European or Asian dishes.
+Each idea must be a complete meal, not a side dish: a solid protein, a source of healthy fat, and a source of fiber (vegetables or legumes), and it must fit the diet.
+Choose the best meals first. Then prefer ones that can use some of these items I have, where they fit naturally. Never force an item in. A meal may need several items I don't have.
+Items I have: {confirmed items}.
+items_used may only contain names copied exactly from my list. Everything else the meal needs goes in items_missing.
+Return JSON only, with each meal on its own line: {"meals": [{"name": "", "description": "", "items_used": [], "items_missing": []}]}.
+```
+
+**Diet presets** (one at a time):
+
+| Preset | Rule text |
+| --- | --- |
+| Keto | Diet: Keto. Very low carb, high fat. No grains, rice, pasta, bread, beans, potatoes or added sugar. |
+| Low-carb | Diet: Low-carb. Small portions of whole grains or beans are fine. No sugary foods, and no meals built around refined starches. |
+| No Diet | Diet: none. Favor meals built around a hearty carb base, such as rice, pasta, bread, potatoes, tortillas or beans, alongside the protein. |
+
+## Findings
+
+- Food moved into unlabeled containers (flour, sugar in canisters) is not identifiable from a photo. The model correctly reports it under `could_not_identify`. Those items get added by hand on the confirm screen.
+- Clear labels (cans, boxes) get high confidence, 0.85 to 0.95.
+- The scan is a draft. Nothing counts as on hand until John confirms it.
+
+## Not tested in Phase 0 (closed by John's decision)
+
+These planned checks were not run. They are recorded here so they are not forgotten:
+
+- Missed-item counts per photo (only described, not counted).
+- Meal prompt v2 scored per meal type (would-cook counts, dislikes check). John accepted v2 on review.
+- Accuracy on photos shrunk to 1,568 px, the size the app will send.
+- Fridge_01 and Pantry_01 re-run on prompt v3.
+- The full set of about 10 photos (4 were run).
+
+## Regression set
+
+Keep the Phase 0 photos and answer keys. Re-run them before any prompt change or model switch goes live, and compare against this file.

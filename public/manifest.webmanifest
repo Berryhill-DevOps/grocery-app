@@ -1,0 +1,9 @@
+{
+  "name": "Grocery",
+  "short_name": "Grocery",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f6f3",
+  "theme_color": "#2f6b3a",
+  "icons": [{ "src": "icon-180.png", "sizes": "180x180", "type": "image/png" }]
+}
