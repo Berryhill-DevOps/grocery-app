@@ -27,7 +27,10 @@
       /* Keep content clear of the notch and the Home bar. */
       padding: env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom));
     }
-    header { padding: 12px 16px 4px; }
+    header { padding: 12px 16px 4px; display: flex; align-items: center; gap: 12px; }
+    #menu-btn { min-height: 44px; min-width: 44px; font-size: 22px; padding: 4px 10px; }
+    #menu { position: absolute; top: calc(60px + env(safe-area-inset-top)); left: 16px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.12); display: none; z-index: 20; }
+    #menu a { display: block; padding: 14px 24px; color: var(--text); text-decoration: none; }
     h1 { font-size: 24px; margin: 0; }
     h2 { font-size: 17px; margin: 20px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
     main { padding: 0 16px 16px; }
@@ -43,6 +46,14 @@
     /* touch-action: manipulation stops double-tap zoom on fast taps (like "+"); pinch-zoom still works. */
     button { min-height: 44px; cursor: pointer; touch-action: manipulation; }
     button.primary { background: var(--green); color: #fff; border-color: var(--green); width: 100%; }
+    button:disabled { opacity: .45; cursor: default; }
+    .buttons { display: flex; gap: 8px; }
+    .buttons button { flex: 1; }
+    .card.tap { cursor: pointer; }
+    .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-end; z-index: 30; }
+    .sheet { background: var(--bg); width: 100%; max-height: 85vh; overflow-y: auto; border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+    .sheet h3 { margin: 0 0 8px; }
+    label.row { margin: 6px 0; }
     button.small { min-height: 36px; padding: 6px 10px; font-size: 15px; }
     input[type=checkbox] { width: 24px; height: 24px; }
     input[type=text] { width: 100%; }
@@ -62,7 +73,11 @@
   </style>
 </head>
 <body>
-  <header><h1 id="title">Kitchen</h1></header>
+  <header>
+    <button id="menu-btn" aria-label="Menu" aria-expanded="false">☰</button>
+    <h1 id="title">Kitchen</h1>
+  </header>
+  <div id="menu"><a href="#settings">Settings</a></div>
   <main id="screen"></main>
   <div id="toast" role="status"></div>
   <nav>
@@ -70,7 +85,6 @@
     <a href="#ideas">Ideas</a>
     <a href="#list">List</a>
     <a href="#cook">Cook</a>
-    <a href="#settings">Settings</a>
   </nav>
   <script src="app.js"></script>
 </body>

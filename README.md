@@ -40,10 +40,22 @@ Wrangler prints the `workers.dev` address. On your iPhone, open it in Safari, ta
 
 - [ ] Opens from the Home Screen icon, full screen, without Safari's address bar.
 - [ ] A whole session works without a dead end: photo, confirm, ideas, pick, servings, list, copy, cook, undo.
-- [ ] Unsure scan items start unticked. Confirming a fridge scan does not change pantry items.
+- [ ] Unsure scan items start unticked. Confirming a fridge scan does not change freezer or pantry items.
 - [ ] Low and unsure items show a "check" note on the list.
 - [ ] "Have it" moves an item to Items on Hand. "Buy it" moves it back.
 - [ ] "Copy list" pastes into Notes as the buy list exactly as shown, one item per line.
-- [ ] Breakfast, Lunch and Dinner each show different ideas. "New ideas" keeps picked meals.
 - [ ] Mark cooked removes that meal's on-hand items. Undo puts them back.
-- [ ] Nothing is hidden by the notch or Home bar. Text is readable without zooming.
+- [ ] Nothing is hidden by the notch or Home bar. Text is readable without zooming. Tapping "+" quickly doesn't zoom.
+
+### Flow and layout changes
+
+- [ ] Bottom bar has Kitchen, Ideas, List, Cook, evenly spaced. ☰ (top left) opens Settings.
+- [ ] Kitchen shows On Hand first, grouped Fridge, Freezer, Pantry, then Photo or Manual, A to Z.
+- [ ] Tapping "Add an item by hand" shows Fridge, Freezer, Pantry with Fridge selected. They hide after Add.
+- [ ] Upload Photo has a Freezer button. "Skipping is fine" is gone.
+- [ ] Cancel on the confirm step discards the scan, and On Hand doesn't change.
+- [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 60-second countdown.
+- [ ] Switching diet or meal type shows the last ideas for that pair, or blank, and never generates.
+- [ ] Cards show 2 main ingredients and the Missing count. Pick adds the meal. Tapping the card opens all ingredients and what's missing.
+- [ ] Cook: "Start a new Period" asks to confirm (No changes nothing), then lists only uncooked meals to carry over.
+- [ ] Carried-over meals' ingredients show on the List with "check", even ones marked "enough".

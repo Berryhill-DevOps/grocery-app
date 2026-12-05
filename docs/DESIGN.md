@@ -46,10 +46,10 @@ These are my requirements. Proposed design rules appear in later sections.
 
 One planning session runs from photos to a copied Walmart list. Counts and defaults marked here are proposals.
 
-1. **Open and update photos.** Take or choose pantry and fridge photos. Skipping is allowed.
+1. **Open and update photos.** Take or choose fridge, freezer and pantry photos. Skipping is allowed. Cancel on the confirm step discards a scan and saves nothing.
 2. **Confirm what was found.** AI lists the items. I untick mistakes and add anything missed. Unsure items start unticked.
 3. **Get meal options.** Pick Breakfast, Lunch or Dinner. About 10 complete-meal ideas for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing.
-4. **Change up the options.** "New ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. The list stays fixed until I ask.
+4. **Change up the options.** "Generate New Ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 1 minute with a countdown (Phase 2: the Worker enforces the same limit). The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
 5. **Pick meals and set servings** for each one.
 6. **Review the shopping list.** Items the app thinks I have are moved to a separate, visible "Items on Hand" list, never dropped silently. "Buy it" moves one back. More photos can be added to narrow it further.
 7. **Trim by hand.** Tap "Have it" on a spice or anything else. Tap again to undo.
@@ -58,11 +58,13 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 
 | Screen | What it does |
 | --- | --- |
-| Kitchen | Photos, confirm items, view and edit what is on hand |
-| Ideas | Meal type (Breakfast, Lunch, Dinner), meal options, new ideas, pick, servings |
+| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), manual add with a location choice, then Upload Photo and the confirm step |
+| Ideas | Meal type (Breakfast, Lunch, Dinner), diet filter, hint, Generate New Ideas, pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy |
-| Cook | Chosen meals, mark cooked, undo |
-| Settings | Diet preset, dislikes, default servings |
+| Cook | The Current Period: picked meals, mark cooked, undo, and "Start a new Period" |
+| Settings (☰ menu) | Default diet, dislikes, default servings |
+
+**Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks which uncooked meals to carry over (any or none). Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
 
 **Fresh ingredients (proposed):** flag perishable items on the list. When planning 2 weeks, suggest cooking those meals first, or split the list so week 2 fresh items go on a later pickup.
 
@@ -94,7 +96,7 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 | Table | Key fields |
 | --- | --- |
 | `settings` | diet, dislikes, default servings |
-| `inventory` | name, area, amount, source (photo or manual), confirmed date |
+| `inventory` | name, area (fridge, freezer, pantry), amount, source (photo or manual), confirmed date |
 | `meals` | name, meal type, ingredients, servings, status (option, chosen, cooked) |
 | `shopping_items` | name, quantity, unit, status (buy or have), meals needing it |
 

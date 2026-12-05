@@ -10,6 +10,12 @@
 // ---------------------------------------------------------------------------
 
 const TODAY = new Date().toISOString().slice(0, 10);
+const AREAS = ['fridge', 'freezer', 'pantry'];
+const AREA_LABEL = { fridge: 'Fridge', freezer: 'Freezer', pantry: 'Pantry' };
+const DIETS = ['Keto', 'Low-carb', 'No Diet'];
+const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
+const SHOWN_IDEAS = 4;            // DESIGN.md says about 10; fake data shows fewer.
+const GENERATE_COOLDOWN_MS = 60 * 1000; // Phase 2: the Worker must enforce this too.
 
 const FAKE_INVENTORY = [
   { name: 'eggs', area: 'fridge', amount: 'enough' },
@@ -17,6 +23,7 @@ const FAKE_INVENTORY = [
   { name: 'butter', area: 'fridge', amount: 'enough' },
   { name: 'bacon', area: 'fridge', amount: 'enough' },
   { name: 'grated parmesan cheese', area: 'fridge', amount: 'unsure' },
+  { name: 'frozen peas', area: 'freezer', amount: 'enough' },
   { name: 'tomato sauce', area: 'pantry', amount: 'enough' },
   { name: 'chicken broth', area: 'pantry', amount: 'enough' },
   { name: 'black beans', area: 'pantry', amount: 'enough' },
@@ -35,6 +42,13 @@ const FAKE_SCANS = {
     ],
     could_not_identify: ['jar with orange lid, bottom shelf'],
   },
+  freezer: {
+    items: [
+      { name: 'frozen peas', amount: 'enough', confidence: 0.9 },
+      { name: 'ground beef', amount: 'unsure', confidence: 0.5 },
+    ],
+    could_not_identify: ['foil-wrapped package, top shelf'],
+  },
   pantry: {
     items: [
       { name: 'tomato sauce', amount: 'enough', confidence: 0.85 },
@@ -46,35 +60,34 @@ const FAKE_SCANS = {
   },
 };
 
-// Meal idea pool per meal type (meal prompt v2 shape).
+// Meal idea pool per meal type: [name, description, 2 main ingredients, items used, items missing].
+// Phase 3 note: the meal prompt must return the 2 main ingredients too.
 const FAKE_MEALS = {
   Breakfast: [
-    ['Bacon and Egg Scramble', 'Soft eggs with crisp bacon and spinach.', ['eggs', 'bacon', 'butter'], ['spinach']],
-    ['Breakfast Burritos', 'Eggs, black beans and salsa in a tortilla.', ['eggs', 'black beans'], ['tortillas', 'salsa', 'cheddar cheese']],
-    ['Italian Frittata', 'Baked eggs with parmesan and peppers.', ['eggs', 'grated parmesan cheese'], ['bell pepper', 'onion']],
-    ['Huevos Rancheros', 'Fried eggs over beans and tomato sauce.', ['eggs', 'black beans', 'tomato sauce'], ['corn tortillas', 'avocado']],
-    ['Greek Yogurt Bowl', 'Yogurt with berries and nuts.', [], ['Greek yogurt', 'berries', 'almonds']],
-    ['Sausage Egg Muffins', 'Make-ahead egg cups with sausage.', ['eggs', 'milk'], ['breakfast sausage', 'cheddar cheese']],
+    ['Bacon and Egg Scramble', 'Soft eggs with crisp bacon and spinach.', ['eggs', 'bacon'], ['eggs', 'bacon', 'butter'], ['spinach']],
+    ['Breakfast Burritos', 'Eggs, black beans and salsa in a tortilla.', ['eggs', 'tortillas'], ['eggs', 'black beans'], ['tortillas', 'salsa', 'cheddar cheese']],
+    ['Italian Frittata', 'Baked eggs with parmesan and peppers.', ['eggs', 'bell pepper'], ['eggs', 'grated parmesan cheese'], ['bell pepper', 'onion']],
+    ['Huevos Rancheros', 'Fried eggs over beans and tomato sauce.', ['eggs', 'black beans'], ['eggs', 'black beans', 'tomato sauce'], ['corn tortillas', 'avocado']],
+    ['Greek Yogurt Bowl', 'Yogurt with berries and nuts.', ['Greek yogurt', 'berries'], [], ['Greek yogurt', 'berries', 'almonds']],
+    ['Sausage Egg Muffins', 'Make-ahead egg cups with sausage.', ['eggs', 'breakfast sausage'], ['eggs', 'milk'], ['breakfast sausage', 'cheddar cheese']],
   ],
   Lunch: [
-    ['Chicken Burrito Bowl', 'Rice, beans, chicken and salsa.', ['white rice', 'black beans'], ['chicken breasts', 'salsa', 'lettuce']],
-    ['Tuna Salad Lettuce Wraps', 'Tuna with mayonnaise and celery in lettuce.', [], ['tuna', 'mayonnaise', 'lettuce']],
-    ['Minestrone Soup', 'Vegetable and bean soup with pasta.', ['chicken broth', 'tomato sauce'], ['zucchini', 'small pasta', 'kidney beans']],
-    ['BLT Salad', 'Bacon, lettuce and tomato with ranch.', ['bacon'], ['romaine lettuce', 'tomatoes', 'ranch dressing']],
-    ['Chicken Quesadillas', 'Chicken and cheese in toasted tortillas.', ['butter'], ['tortillas', 'cooked chicken', 'cheddar cheese']],
-    ['Turkey Club Sandwich', 'Turkey, bacon and avocado on toast.', ['bacon'], ['turkey', 'bread', 'avocado']],
+    ['Chicken Burrito Bowl', 'Rice, beans, chicken and salsa.', ['chicken breasts', 'white rice'], ['white rice', 'black beans'], ['chicken breasts', 'salsa', 'lettuce']],
+    ['Tuna Salad Lettuce Wraps', 'Tuna with mayonnaise and celery in lettuce.', ['tuna', 'lettuce'], [], ['tuna', 'mayonnaise', 'lettuce']],
+    ['Minestrone Soup', 'Vegetable and bean soup with pasta.', ['kidney beans', 'zucchini'], ['chicken broth', 'tomato sauce'], ['zucchini', 'small pasta', 'kidney beans']],
+    ['BLT Salad', 'Bacon, lettuce and tomato with ranch.', ['bacon', 'romaine lettuce'], ['bacon'], ['romaine lettuce', 'tomatoes', 'ranch dressing']],
+    ['Chicken Quesadillas', 'Chicken and cheese in toasted tortillas.', ['cooked chicken', 'tortillas'], ['butter'], ['tortillas', 'cooked chicken', 'cheddar cheese']],
+    ['Turkey Club Sandwich', 'Turkey, bacon and avocado on toast.', ['turkey', 'bread'], ['bacon'], ['turkey', 'bread', 'avocado']],
   ],
   Dinner: [
-    ['Chicken Parmesan', 'Breaded chicken with tomato sauce and cheese.', ['tomato sauce', 'grated parmesan cheese', 'eggs'], ['chicken breasts', 'mozzarella cheese', 'breadcrumbs']],
-    ['Beef Tacos', 'Seasoned beef with lettuce, cheese and salsa.', [], ['ground beef', 'taco shells', 'lettuce', 'salsa']],
-    ['Chicken Tortilla Soup', 'Brothy soup with chicken, beans and lime.', ['chicken broth', 'black beans'], ['chicken thighs', 'lime', 'tortilla chips']],
-    ['Spaghetti and Meatballs', 'Meatballs simmered in tomato sauce.', ['tomato sauce', 'eggs', 'grated parmesan cheese'], ['ground beef', 'spaghetti']],
-    ['Pot Roast', 'Slow-cooked beef with carrots and potatoes.', ['chicken broth'], ['chuck roast', 'carrots', 'potatoes']],
-    ['Chicken Fajitas', 'Peppers, onions and chicken with tortillas.', ['white rice'], ['chicken breasts', 'bell peppers', 'tortillas']],
+    ['Chicken Parmesan', 'Breaded chicken with tomato sauce and cheese.', ['chicken breasts', 'tomato sauce'], ['tomato sauce', 'grated parmesan cheese', 'eggs'], ['chicken breasts', 'mozzarella cheese', 'breadcrumbs']],
+    ['Beef Tacos', 'Seasoned beef with lettuce, cheese and salsa.', ['ground beef', 'taco shells'], [], ['ground beef', 'taco shells', 'lettuce', 'salsa']],
+    ['Chicken Tortilla Soup', 'Brothy soup with chicken, beans and lime.', ['chicken thighs', 'chicken broth'], ['chicken broth', 'black beans'], ['chicken thighs', 'lime', 'tortilla chips']],
+    ['Spaghetti and Meatballs', 'Meatballs simmered in tomato sauce.', ['ground beef', 'spaghetti'], ['tomato sauce', 'eggs', 'grated parmesan cheese'], ['ground beef', 'spaghetti']],
+    ['Pot Roast', 'Slow-cooked beef with carrots and potatoes.', ['chuck roast', 'potatoes'], ['chicken broth'], ['chuck roast', 'carrots', 'potatoes']],
+    ['Chicken Fajitas', 'Peppers, onions and chicken with tortillas.', ['chicken breasts', 'bell peppers'], ['white rice'], ['chicken breasts', 'bell peppers', 'tortillas']],
   ],
 };
-
-const SHOWN_IDEAS = 4; // DESIGN.md says about 10; fake data shows fewer.
 
 // ---------------------------------------------------------------------------
 // The data seam. Every screen gets data only through `api`.
@@ -90,34 +103,46 @@ const api = {
   },
   scanPhoto(area) {
     const scan = FAKE_SCANS[area];
-    return {
-      items: scan.items.map(i => ({ ...i })),
-      could_not_identify: [...scan.could_not_identify],
-    };
+    return { items: scan.items.map(i => ({ ...i })), could_not_identify: [...scan.could_not_identify] };
   },
-  suggestMeals(mealType) {
-    return FAKE_MEALS[mealType].map(([name, description, used, missing]) => ({
-      id: newId(), name, description, meal_type: mealType, items_used: used, items_missing: missing,
-    }));
+  // The only call that would reach the AI model. Fake: returns `count` meals
+  // from the pool, preferring ones not in `avoid`, never ones in `keep`.
+  generateMeals(mealType, diet, hint, count, avoid, keep) {
+    if (!state.pool[mealType]) {
+      state.pool[mealType] = FAKE_MEALS[mealType].map(([name, description, main, used, missing]) => ({
+        id: newId(), name, description, meal_type: mealType, main_ingredients: main, items_used: used, items_missing: missing,
+      }));
+    }
+    const pool = state.pool[mealType].filter(m => !keep.includes(m.id));
+    return [...pool.filter(m => !avoid.includes(m.id)), ...pool.filter(m => avoid.includes(m.id))].slice(0, count);
   },
 };
 
 // ---------------------------------------------------------------------------
-// App state (in memory only for Phase 1).
+// App state (in memory only for Phase 1; Phase 2 stores it in D1).
 // ---------------------------------------------------------------------------
 
 const state = {
   inventory: api.getInventory(),
-  scan: null,          // { area, photoUrl, items: [{name, amount, ticked}], could_not_identify }
-  scanArea: 'fridge',
+  uploadArea: 'fridge',     // drives Upload Photo only
+  manualArea: 'fridge',     // location for a hand-added item
+  manualOpen: false,        // location options show while the field is in use
+  manualText: '',           // kept so a redraw doesn't wipe what was typed
+  hint: '',
+  scan: null,               // draft: { area, photoUrl, items: [{name, amount, ticked}], could_not_identify }
   mealType: 'Dinner',
-  pool: {},            // mealType -> all fake ideas for that type
-  shown: {},           // mealType -> ids of ideas on screen
-  chosen: [],          // [{ meal, servings, status: 'chosen' | 'cooked', removed: [] }]
-  override: {},        // item name -> 'have' | 'buy' (the user's taps on the List screen)
-  stillHave: null,     // index into chosen, while asking "Still have any of these?"
+  diet: null,               // Ideas diet filter; starts from the Settings default
+  pool: {},                 // fake only: mealType -> all fake meals
+  ideas: {},                // 'diet|mealType' -> ids of the last ideas shown (kept automatically)
+  cooldownUntil: 0,
+  detailId: null,           // meal open in the detail view
+  chosen: [],               // Current Period: [{ meal, servings, status: 'chosen'|'cooked', removed: [], carried }]
+  override: {},             // item name -> 'have' | 'buy' (taps on the List screen)
+  stillHave: null,          // index into chosen, while asking "Still have any of these?"
+  periodStep: null,         // null | 'confirm' | 'carry'
   settings: { diet: 'Keto', dislikes: '', servings: 2 },
 };
+state.diet = state.settings.diet;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -125,6 +150,7 @@ const state = {
 
 const $ = sel => document.querySelector(sel);
 const key = name => name.trim().toLowerCase();
+const ideasKey = () => `${state.diet}|${state.mealType}`;
 
 // Escape anything typed by the user (or returned by the AI later) before
 // putting it into HTML, so it is shown as text and never run as code.
@@ -144,40 +170,53 @@ function findInventory(name) {
   return state.inventory.find(i => key(i.name) === key(name));
 }
 
-function ensureIdeas(mealType) {
-  if (!state.pool[mealType]) {
-    state.pool[mealType] = api.suggestMeals(mealType);
-    state.shown[mealType] = state.pool[mealType].slice(0, SHOWN_IDEAS).map(m => m.id);
+function findMeal(id) {
+  for (const type of Object.keys(state.pool)) {
+    const m = state.pool[type].find(p => p.id === id);
+    if (m) return m;
   }
+  return null;
 }
 
-function isChosen(mealId) {
-  return state.chosen.some(c => c.meal.id === mealId && c.status === 'chosen');
+function chosenEntry(mealId) {
+  return state.chosen.find(c => c.meal.id === mealId && c.status === 'chosen');
 }
 
-// Build the shopping list from chosen meals.
+function cooldownLeft() {
+  return Math.max(0, Math.ceil((state.cooldownUntil - Date.now()) / 1000));
+}
+
+// Build the shopping list from the Current Period's uncooked meals.
 // Rule (DESIGN.md + R11): an item goes to "Items on Hand" only when it is in
 // inventory as "enough", or when the user taps "Have it". Everything else is
-// bought. "Low" and "unsure" items stay on the buy list with a "check" note.
+// bought. "Low" and "unsure" items, and every ingredient of a carried-over
+// meal, stay on the buy list with a "check" note.
 function buildList() {
   const lines = new Map();
   for (const c of state.chosen.filter(c => c.status === 'chosen')) {
     for (const name of [...c.meal.items_used, ...c.meal.items_missing]) {
       const k = key(name);
-      if (!lines.has(k)) lines.set(k, { name, meals: [] });
-      lines.get(k).meals.push(c.meal.name);
+      if (!lines.has(k)) lines.set(k, { name, meals: [], carried: false });
+      const line = lines.get(k);
+      line.meals.push(c.meal.name);
+      if (c.carried) line.carried = true;
     }
   }
   const buy = [];
   const onHand = [];
   for (const [k, line] of lines) {
     const inv = findInventory(line.name);
-    const evidence = inv && inv.amount === 'enough';
+    const evidence = inv && inv.amount === 'enough' && !line.carried;
     const have = state.override[k] ? state.override[k] === 'have' : evidence;
-    line.check = !have && inv && inv.amount !== 'enough';
+    line.check = !have && (line.carried || (inv && inv.amount !== 'enough'));
     (have ? onHand : buy).push(line);
   }
   return { buy, onHand };
+}
+
+function areaButtons(action, selected) {
+  return `<div class="seg">${AREAS.map(a =>
+    `<button data-action="${action}" data-area="${a}" aria-pressed="${selected === a}">${AREA_LABEL[a]}</button>`).join('')}</div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -186,16 +225,37 @@ function buildList() {
 
 const screens = {
   kitchen() {
-    const s = state.scan;
-    let html = `<div class="fake">Phase 1: photos are shown on this page only. Nothing is uploaded, and scan results are fake.</div>`;
-    html += `<h2>Update photos</h2><div class="card">
-      <div class="seg">${['fridge', 'pantry'].map(a =>
-        `<button data-action="scan-area" data-area="${a}" aria-pressed="${state.scanArea === a}">${a === 'fridge' ? 'Fridge' : 'Pantry'}</button>`).join('')}</div>
-      <input type="file" accept="image/*" id="photo">
-      <p class="muted">Take or choose a photo. Skipping is fine.</p></div>`;
+    let html = `<div class="fake">Phase 1: photos stay on this page. Nothing is uploaded, and scan results are fake.</div>`;
 
+    // On Hand, grouped by location, then by source, A to Z inside each group.
+    html += `<h2>On hand</h2><div class="card">`;
+    for (const area of AREAS) {
+      html += `<p><strong>${AREA_LABEL[area]}</strong></p>`;
+      const inArea = state.inventory.filter(i => i.area === area);
+      if (!inArea.length) html += `<p class="muted">Nothing confirmed yet.</p>`;
+      for (const source of ['photo', 'manual']) {
+        const items = inArea.filter(i => i.source === source).sort((a, b) => a.name.localeCompare(b.name));
+        if (!items.length) continue;
+        html += `<p class="muted">${source === 'photo' ? 'Photo' : 'Manual'}</p>`;
+        for (const i of items) {
+          html += `<div class="row"><span class="grow">${esc(i.name)} <span class="muted">· ${i.amount}</span></span>
+            <button class="small" data-action="inv-remove" data-id="${i.id}">Remove</button></div>`;
+        }
+      }
+    }
+    html += `<div class="row"><input type="text" class="grow" id="inv-add" placeholder="Add an item by hand" value="${esc(state.manualText)}">
+      <button class="small" data-action="inv-add">Add</button></div>
+      <div id="manual-areas" style="display:${state.manualOpen ? 'block' : 'none'}">${areaButtons('manual-area', state.manualArea)}</div>`;
+    html += `</div>`;
+
+    html += `<h2>Upload photo</h2><div class="card">
+      ${areaButtons('upload-area', state.uploadArea)}
+      <input type="file" accept="image/*" id="photo">
+      <p class="muted">Take or choose a photo.</p></div>`;
+
+    const s = state.scan;
     if (s) {
-      html += `<h2>Confirm what was found (${s.area})</h2><div class="card">`;
+      html += `<h2>Confirm what was found (${AREA_LABEL[s.area]})</h2><div class="card">`;
       if (s.photoUrl) html += `<img class="thumb" src="${s.photoUrl}" alt="Your photo">`;
       html += `<p class="muted">This is a draft. Untick mistakes, fix names, add anything missed, then confirm.</p>`;
       s.items.forEach((item, i) => {
@@ -208,38 +268,32 @@ const screens = {
       }
       html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
           <button class="small" data-action="scan-add">Add</button></div>
-        <p><button class="primary" data-action="scan-confirm">Confirm ${s.area} items</button></p></div>`;
+        <div class="buttons"><button data-action="scan-cancel">Cancel</button>
+          <button class="primary" data-action="scan-confirm">Confirm</button></div></div>`;
     }
-
-    html += `<h2>On hand</h2><div class="card">`;
-    for (const area of ['fridge', 'pantry']) {
-      const items = state.inventory.filter(i => i.area === area);
-      html += `<p><strong>${area === 'fridge' ? 'Fridge' : 'Pantry'}</strong></p>`;
-      if (!items.length) html += `<p class="muted">Nothing confirmed yet.</p>`;
-      for (const i of items) {
-        html += `<div class="row"><span class="grow">${esc(i.name)} <span class="muted">· ${i.amount} · ${i.source}</span></span>
-          <button class="small" data-action="inv-remove" data-id="${i.id}">Remove</button></div>`;
-      }
-    }
-    html += `<div class="row"><input type="text" class="grow" id="inv-add" placeholder="Add an item by hand">
-      <button class="small" data-action="inv-add">Add</button></div></div>`;
     return html;
   },
 
   ideas() {
-    ensureIdeas(state.mealType);
-    const pool = state.pool[state.mealType];
+    const ids = state.ideas[ideasKey()] || [];
+    const wait = cooldownLeft();
     let html = `<div class="fake">Phase 1: ideas are fake. The hint is not used yet.</div>`;
-    html += `<div class="seg">${['Breakfast', 'Lunch', 'Dinner'].map(t =>
+    html += `<div class="seg">${MEAL_TYPES.map(t =>
       `<button data-action="meal-type" data-type="${t}" aria-pressed="${state.mealType === t}">${t}</button>`).join('')}</div>`;
-    html += `<div class="row"><input type="text" class="grow" id="hint" placeholder="Optional hint, e.g. soups, quick">
-      <button class="small" data-action="new-ideas">New ideas</button></div>`;
-    for (const id of state.shown[state.mealType]) {
-      const m = pool.find(p => p.id === id);
-      const picked = state.chosen.find(c => c.meal.id === m.id && c.status === 'chosen');
-      html += `<div class="card"><div class="row"><div class="grow"><strong>${esc(m.name)}</strong>
-          <div class="muted">${esc(m.description)}</div>
-          <div class="muted">Uses: ${m.items_used.length ? m.items_used.map(esc).join(', ') : 'nothing you have'} · Missing: ${m.items_missing.length}</div></div>
+    html += `<div class="seg">${DIETS.map(d =>
+      `<button data-action="idea-diet" data-diet="${d}" aria-pressed="${state.diet === d}">${d}</button>`).join('')}</div>`;
+    html += `<input type="text" id="hint" placeholder="Optional hint, e.g. soups, quick" value="${esc(state.hint)}">
+      <p><button class="primary" data-action="generate" ${wait ? 'disabled' : ''}>Generate New Ideas</button></p>
+      <p class="muted" id="cooldown">${wait ? `Available again in ${wait}s` : ''}</p>`;
+
+    if (!ids.length) {
+      html += `<p class="muted">No ideas yet for ${esc(state.diet)} ${esc(state.mealType.toLowerCase())}. Tap Generate New Ideas.</p>`;
+    }
+    for (const id of ids) {
+      const m = findMeal(id);
+      const picked = chosenEntry(m.id);
+      html += `<div class="card tap" data-action="detail" data-id="${m.id}"><div class="row"><div class="grow"><strong>${esc(m.name)}</strong>
+          <div class="muted">${m.main_ingredients.map(esc).join(', ')} · Missing: ${m.items_missing.length}</div></div>
           <button class="small" data-action="pick" data-id="${m.id}">${picked ? 'Picked ✓' : 'Pick'}</button></div>`;
       if (picked) {
         html += `<div class="row"><span class="grow muted">Servings</span>
@@ -275,8 +329,8 @@ const screens = {
   },
 
   cook() {
-    if (!state.chosen.length) return `<p class="muted">No meals chosen yet.</p>`;
-    let html = '';
+    let html = `<h2>Current Period</h2>`;
+    if (!state.chosen.length) html += `<p class="muted">No meals picked yet.</p>`;
     if (state.stillHave !== null) {
       const c = state.chosen[state.stillHave];
       html += `<div class="card"><strong>Still have any of these?</strong>
@@ -289,36 +343,68 @@ const screens = {
     state.chosen.forEach((c, i) => {
       const cooked = c.status === 'cooked';
       html += `<div class="card row"><div class="grow"><strong>${esc(c.meal.name)}</strong>
-          <div class="muted">${c.meal.meal_type} · ${c.servings} servings${cooked ? ' · cooked' : ''}</div></div>
+          <div class="muted">${c.meal.meal_type} · ${c.servings} servings${cooked ? ' · cooked' : ''}${c.carried ? ' · carried over' : ''}</div></div>
         <button class="small" data-action="${cooked ? 'undo-cooked' : 'mark-cooked'}" data-i="${i}">${cooked ? 'Undo' : 'Mark cooked'}</button></div>`;
     });
+    html += `<p><button data-action="period-start" style="width:100%">Start a new Period</button></p>`;
     return html;
   },
 
   settings() {
     const s = state.settings;
     return `<div class="fake">Phase 1: settings are not saved yet.</div>
-      <h2>Diet</h2><div class="seg">${['Keto', 'Low-carb', 'No Diet'].map(d =>
+      <h2>Default diet</h2><div class="seg">${DIETS.map(d =>
         `<button data-action="diet" data-diet="${d}" aria-pressed="${s.diet === d}">${d}</button>`).join('')}</div>
       <h2>Dislikes</h2><textarea id="dislikes" placeholder="One per line">${esc(s.dislikes)}</textarea>
       <h2>Default servings</h2><input type="number" id="servings" min="1" max="12" value="${s.servings}">`;
   },
 };
 
+// Pop-up sheets drawn over the current screen.
+function overlay() {
+  if (state.detailId !== null) {
+    const m = findMeal(state.detailId);
+    const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
+    const need = m.items_missing.map(n => `<li>${esc(n)}</li>`).join('');
+    return `<div class="overlay" data-action="close-sheet"><div class="sheet" data-sheet>
+      <h3>${esc(m.name)}</h3><p class="muted">${esc(m.description)}</p>
+      <h2>All ingredients</h2><ul>${have}${need}</ul>
+      <h2>Missing (${m.items_missing.length})</h2>
+      <p>${m.items_missing.length ? m.items_missing.map(esc).join(', ') : 'Nothing. You have everything.'}</p>
+      <button class="primary" data-action="close-sheet">Close</button></div></div>`;
+  }
+  if (state.periodStep === 'confirm') {
+    return `<div class="overlay"><div class="sheet" data-sheet><h3>Start a new Period?</h3>
+      <div class="buttons"><button data-action="period-cancel">No</button>
+        <button class="primary" data-action="period-yes">Yes</button></div></div></div>`;
+  }
+  if (state.periodStep === 'carry') {
+    const uncooked = state.chosen.map((c, i) => ({ c, i })).filter(x => x.c.status === 'chosen');
+    const rows = uncooked.map(({ c, i }) =>
+      `<label class="row"><input type="checkbox" class="carry" data-i="${i}"> ${esc(c.meal.name)}</label>`).join('');
+    return `<div class="overlay"><div class="sheet" data-sheet><h3>Carry over uncooked meals?</h3>
+      ${uncooked.length ? `<p class="muted">Tick any to keep. Their ingredients go on the list as "check".</p>${rows}` : '<p class="muted">Every meal was cooked.</p>'}
+      <p><button class="primary" data-action="period-carry">Start new Period</button></p></div></div>`;
+  }
+  return '';
+}
+
 // ---------------------------------------------------------------------------
 // Actions: what each button does.
 // ---------------------------------------------------------------------------
 
 const actions = {
-  'scan-area': el => { state.scanArea = el.dataset.area; },
+  'upload-area': el => { state.uploadArea = el.dataset.area; },
+  'manual-area': el => { state.manualArea = el.dataset.area; state.manualOpen = true; },
   'scan-tick': el => { state.scan.items[el.dataset.i].ticked = el.checked; },
   'scan-add': () => {
     const input = $('#scan-add');
     if (input.value.trim()) state.scan.items.push({ name: input.value.trim(), amount: 'enough', ticked: true });
   },
+  'scan-cancel': () => { state.scan = null; toast('Scan discarded. Nothing saved.'); },
   'scan-confirm': () => {
     // DESIGN.md on-hand rule 3: a new scan of one area replaces that area's
-    // earlier photo items. Manual items and the other area are untouched.
+    // earlier photo items. Manual items and other areas are untouched.
     const s = state.scan;
     state.inventory = state.inventory.filter(i => !(i.area === s.area && i.source === 'photo'));
     for (const item of s.items.filter(i => i.ticked && i.name.trim())) {
@@ -331,30 +417,37 @@ const actions = {
   },
   'inv-remove': el => { state.inventory = state.inventory.filter(i => i.id !== Number(el.dataset.id)); },
   'inv-add': () => {
-    const input = $('#inv-add');
-    const name = input.value.trim();
+    const name = state.manualText.trim();
     if (name && !findInventory(name)) {
-      state.inventory.push({ id: newId(), name, area: state.scanArea, amount: 'enough', source: 'manual', confirmed: TODAY });
+      state.inventory.push({ id: newId(), name, area: state.manualArea, amount: 'enough', source: 'manual', confirmed: TODAY });
     }
+    state.manualText = '';
+    state.manualOpen = false;
+    state.manualArea = 'fridge';
   },
   'meal-type': el => { state.mealType = el.dataset.type; },
-  'new-ideas': () => {
-    // Replace unpicked ideas with others from the pool. Picked ones stay put.
-    const type = state.mealType;
-    const pool = state.pool[type];
-    const shown = state.shown[type];
-    const unseen = pool.filter(m => !shown.includes(m.id) && !isChosen(m.id));
-    state.shown[type] = shown.map(id => (isChosen(id) || !unseen.length) ? id : unseen.shift().id);
-    toast('New ideas');
+  'idea-diet': el => { state.diet = el.dataset.diet; },   // never generates
+  generate: () => {
+    if (cooldownLeft()) return;
+    // Keep picked ideas; replace the rest with new ones.
+    const shown = state.ideas[ideasKey()] || [];
+    const keep = shown.filter(id => chosenEntry(id));
+    const fresh = api.generateMeals(state.mealType, state.diet, state.hint, SHOWN_IDEAS - keep.length, shown, keep)
+      .map(m => m.id);
+    state.ideas[ideasKey()] = [...keep, ...fresh];
+    state.cooldownUntil = Date.now() + GENERATE_COOLDOWN_MS;
+    startCooldownTimer();
   },
+  detail: el => { state.detailId = Number(el.dataset.id); },
+  'close-sheet': () => { state.detailId = null; },
   pick: el => {
     const id = Number(el.dataset.id);
     const idx = state.chosen.findIndex(c => c.meal.id === id && c.status === 'chosen');
     if (idx >= 0) state.chosen.splice(idx, 1);
-    else state.chosen.push({ meal: state.pool[state.mealType].find(m => m.id === id), servings: state.settings.servings, status: 'chosen', removed: [] });
+    else state.chosen.push({ meal: findMeal(id), servings: state.settings.servings, status: 'chosen', removed: [], carried: false });
   },
   servings: el => {
-    const c = state.chosen.find(c => c.meal.id === Number(el.dataset.id) && c.status === 'chosen');
+    const c = chosenEntry(Number(el.dataset.id));
     c.servings = Math.min(12, Math.max(1, c.servings + Number(el.dataset.step)));
   },
   'have-it': el => { state.override[key(el.dataset.name)] = 'have'; },
@@ -394,7 +487,20 @@ const actions = {
     c.status = 'chosen';
     if (state.stillHave === Number(el.dataset.i)) state.stillHave = null;
   },
-  diet: el => { state.settings.diet = el.dataset.diet; },
+  'period-start': () => { state.periodStep = 'confirm'; },
+  'period-cancel': () => { state.periodStep = null; },
+  'period-yes': () => { state.periodStep = 'carry'; },
+  'period-carry': () => {
+    // Keep only the ticked uncooked meals, marked as carried over.
+    const keep = [...document.querySelectorAll('.carry:checked')].map(box => state.chosen[box.dataset.i]);
+    keep.forEach(c => { c.carried = true; });
+    state.chosen = keep;
+    state.override = {};
+    state.stillHave = null;
+    state.periodStep = null;
+    toast('New Period started');
+  },
+  diet: el => { state.settings.diet = el.dataset.diet; state.diet = el.dataset.diet; },
 };
 
 // ---------------------------------------------------------------------------
@@ -409,15 +515,38 @@ function currentScreen() {
 function render() {
   const name = currentScreen();
   $('#title').textContent = name[0].toUpperCase() + name.slice(1);
-  $('#screen').innerHTML = screens[name]();
+  $('#screen').innerHTML = screens[name]() + overlay();
   document.querySelectorAll('nav a').forEach(a => {
     if (a.getAttribute('href') === '#' + name) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
 }
 
+// Counts down the Generate cooldown without redrawing the whole screen.
+function startCooldownTimer() {
+  clearInterval(startCooldownTimer.id);
+  startCooldownTimer.id = setInterval(() => {
+    const wait = cooldownLeft();
+    const label = $('#cooldown');
+    if (label) label.textContent = wait ? `Available again in ${wait}s` : '';
+    if (!wait) {
+      clearInterval(startCooldownTimer.id);
+      if (currentScreen() === 'ideas') render();
+    }
+  }, 1000);
+}
+
+function toggleMenu(open) {
+  $('#menu').style.display = open ? 'block' : 'none';
+  $('#menu-btn').setAttribute('aria-expanded', String(open));
+}
+
 document.addEventListener('click', async e => {
+  if (e.target.closest('#menu-btn')) { toggleMenu($('#menu').style.display !== 'block'); return; }
+  toggleMenu(false);
   const el = e.target.closest('[data-action]');
+  // Taps inside a sheet don't close it unless they hit a button inside it.
+  if (el && el.dataset.action === 'close-sheet' && e.target.closest('[data-sheet]') && !e.target.closest('button')) return;
   if (!el || el.matches('input[type=text]')) return;
   const action = actions[el.dataset.action];
   if (!action) return;
@@ -425,13 +554,26 @@ document.addEventListener('click', async e => {
   render();
 });
 
+document.addEventListener('focusin', e => {
+  // Show the location options while the manual-add field is in use.
+  if (e.target.id === 'inv-add') {
+    state.manualOpen = true;
+    $('#manual-areas').style.display = 'block';
+  }
+});
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'inv-add') state.manualText = e.target.value;
+  if (e.target.id === 'hint') state.hint = e.target.value;
+});
+
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.id === 'photo' && el.files[0]) {
     // The photo stays in the browser. Phase 2 shrinks and uploads it.
-    const scan = api.scanPhoto(state.scanArea);
+    const scan = api.scanPhoto(state.uploadArea);
     state.scan = {
-      area: state.scanArea,
+      area: state.uploadArea,
       photoUrl: URL.createObjectURL(el.files[0]),
       // Unsure items start unticked (DESIGN.md flow step 2).
       items: scan.items.map(i => ({ ...i, ticked: i.amount !== 'unsure' })),
