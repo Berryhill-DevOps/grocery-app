@@ -1,64 +1,24 @@
-// Grocery app, Phase 1: clickable shell with fake data.
-// Nothing here is saved or sent anywhere. Reloading the page resets everything.
-// Phase 2 replaces the bodies of the `api` functions with calls to the Worker.
+// Grocery app, Phase 2: the Kitchen is real.
+// Inventory and photo scans go through the Worker (worker.js) and are saved
+// in D1. Ideas, List and Cook still use fake data until Phases 3 and 4, and
+// reloading the page resets them.
 
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Fake data. Shaped like the D1 tables in docs/DESIGN.md, so Phase 2 can swap
-// it for real data without changing the screens.
+// Constants, and the fake meals still used by Ideas, List and Cook.
 // ---------------------------------------------------------------------------
 
-const TODAY = new Date().toISOString().slice(0, 10);
 const AREAS = ['fridge', 'freezer', 'pantry'];
 const AREA_LABEL = { fridge: 'Fridge', freezer: 'Freezer', pantry: 'Pantry' };
 const DIETS = ['Keto', 'Low-carb', 'No Diet'];
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
 const SHOWN_IDEAS = 4;            // DESIGN.md says about 10; fake data shows fewer.
-const GENERATE_COOLDOWN_MS = 60 * 1000; // Phase 2: the Worker must enforce this too.
-
-const FAKE_INVENTORY = [
-  { name: 'eggs', area: 'fridge', amount: 'enough' },
-  { name: 'milk', area: 'fridge', amount: 'low' },
-  { name: 'butter', area: 'fridge', amount: 'enough' },
-  { name: 'bacon', area: 'fridge', amount: 'enough' },
-  { name: 'grated parmesan cheese', area: 'fridge', amount: 'unsure' },
-  { name: 'frozen peas', area: 'freezer', amount: 'enough' },
-  { name: 'tomato sauce', area: 'pantry', amount: 'enough' },
-  { name: 'chicken broth', area: 'pantry', amount: 'enough' },
-  { name: 'black beans', area: 'pantry', amount: 'enough' },
-  { name: 'white rice', area: 'pantry', amount: 'low' },
-];
-
-// What a photo scan would return (scan prompt v3 shape).
-const FAKE_SCANS = {
-  fridge: {
-    items: [
-      { name: 'eggs', amount: 'enough', confidence: 0.9 },
-      { name: 'milk', amount: 'low', confidence: 0.85 },
-      { name: 'bacon', amount: 'enough', confidence: 0.8 },
-      { name: 'celery', amount: 'enough', confidence: 0.6 },
-      { name: 'shredded cheese', amount: 'unsure', confidence: 0.4 },
-    ],
-    could_not_identify: ['jar with orange lid, bottom shelf'],
-  },
-  freezer: {
-    items: [
-      { name: 'frozen peas', amount: 'enough', confidence: 0.9 },
-      { name: 'ground beef', amount: 'unsure', confidence: 0.5 },
-    ],
-    could_not_identify: ['foil-wrapped package, top shelf'],
-  },
-  pantry: {
-    items: [
-      { name: 'tomato sauce', amount: 'enough', confidence: 0.85 },
-      { name: 'chicken broth', amount: 'enough', confidence: 0.95 },
-      { name: 'black beans', amount: 'enough', confidence: 0.9 },
-      { name: 'brown sugar', amount: 'unsure', confidence: 0.7 },
-    ],
-    could_not_identify: ['clear canister with white powder, top shelf'],
-  },
-};
+const GENERATE_COOLDOWN_MS = 60 * 1000; // Phase 3: the Worker must enforce this too.
+const MAX_PHOTOS = 5;            // per scan; each photo is its own Worker request
+const MAX_PHOTO_EDGE = 1568;     // px; Claude does not resize images this size
+const PASSCODE_KEY = 'grocery-passcode';
+const UNREAD_MESSAGE = 'Unable to read photo(s). Unread photos were disregarded.';
 
 // Meal idea pool per meal type: [name, description, 2 main ingredients, items used, items missing].
 // Phase 3 note: the meal prompt must return the 2 main ingredients too.
@@ -91,19 +51,58 @@ const FAKE_MEALS = {
 
 // ---------------------------------------------------------------------------
 // The data seam. Every screen gets data only through `api`.
-// Phase 2: replace these bodies with fetch() calls to the Worker.
+// Kitchen calls go to the Worker. Meal ideas are still fake (Phase 3).
 // ---------------------------------------------------------------------------
 
 let nextId = 1;
 const newId = () => nextId++;
 
+// An error with a message that is safe to show the user.
+class ApiError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+
+// Every request to the Worker goes through here. It sends the passcode,
+// and turns network problems and error replies into one plain message.
+async function callWorker(method, path, body) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Passcode': localStorage.getItem(PASSCODE_KEY) || '' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (err) {
+    console.error('Network error', err);
+    throw new ApiError("Can't reach the server. Check your connection. Nothing was saved.", 0);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* not JSON */ }
+  if (res.status === 401) {
+    state.needPasscode = true;
+    throw new ApiError('Wrong passcode.', 401);
+  }
+  if (!res.ok) throw new ApiError((data && data.error) || `Something went wrong (${res.status}). Nothing was saved.`, res.status);
+  if (!data) throw new ApiError('The server sent an unreadable reply. Nothing was saved.', res.status);
+  return data;
+}
+
 const api = {
-  getInventory() {
-    return FAKE_INVENTORY.map(i => ({ id: newId(), source: 'manual', confirmed: TODAY, ...i }));
+  async getInventory() {
+    return (await callWorker('GET', '/api/inventory')).items;
   },
-  scanPhoto(area) {
-    const scan = FAKE_SCANS[area];
-    return { items: scan.items.map(i => ({ ...i })), could_not_identify: [...scan.could_not_identify] };
+  async addItem(name, area) {
+    return (await callWorker('POST', '/api/inventory', { name, area })).items;
+  },
+  async removeItem(id) {
+    return (await callWorker('DELETE', `/api/inventory/${id}`)).items;
+  },
+  // One photo per request. Returns { items, could_not_identify } or { retake: true }.
+  async scanPhoto(area, image) {
+    return callWorker('POST', '/api/scan', { area, image, mediaType: 'image/jpeg' });
+  },
+  async confirmScan(area, items) {
+    return (await callWorker('POST', '/api/scan/confirm', { area, items })).items;
   },
   // The only call that would reach the AI model. Fake: returns `count` meals
   // from the pool, preferring ones not in `avoid`, never ones in `keep`.
@@ -119,11 +118,18 @@ const api = {
 };
 
 // ---------------------------------------------------------------------------
-// App state (in memory only for Phase 1; Phase 2 stores it in D1).
+// App state. Inventory comes from D1; everything else is in memory until
+// Phases 3 and 4.
 // ---------------------------------------------------------------------------
 
 const state = {
-  inventory: api.getInventory(),
+  inventory: [],            // loaded from the Worker at start-up
+  loading: true,
+  loadError: '',
+  needPasscode: false,
+  passcodeError: false,
+  scanning: false,          // photos are being read
+  busy: false,              // a save is in progress
   uploadArea: 'fridge',     // drives Upload Photo only
   manualArea: 'fridge',     // location for a hand-added item
   manualOpen: false,        // location options show while the field is in use
@@ -131,7 +137,7 @@ const state = {
   manualKeep: false,        // true while a location button is being tapped
   refocusManual: false,
   hint: '',
-  scan: null,               // draft: { area, photoUrl, items: [{name, amount, ticked}], could_not_identify }
+  scan: null,               // draft: { area, photoUrls, items: [{name, amount, ticked}], could_not_identify, unread }
   mealType: 'Dinner',
   diet: null,               // Ideas diet filter; starts from the Settings default
   pool: {},                 // fake only: mealType -> all fake meals
@@ -227,11 +233,16 @@ function areaButtons(action, selected) {
 
 const screens = {
   kitchen() {
-    let html = `<div class="fake">Phase 1: photos stay on this page. Nothing is uploaded, and scan results are fake.</div>`;
+    let html = '';
 
     // On Hand, grouped by location, then by source, A to Z inside each group.
     html += `<h2>On hand</h2><div class="card">`;
-    for (const area of AREAS) {
+    if (state.loading) html += `<p class="muted">Loading…</p>`;
+    if (state.loadError) {
+      html += `<p class="muted">${esc(state.loadError)}</p>
+        <p><button class="small" data-action="retry-load">Try again</button></p>`;
+    }
+    for (const area of (state.loading || state.loadError) ? [] : AREAS) {
       html += `<p><strong>${AREA_LABEL[area]}</strong></p>`;
       const inArea = state.inventory.filter(i => i.area === area);
       if (!inArea.length) html += `<p class="muted">Nothing confirmed yet.</p>`;
@@ -252,8 +263,8 @@ const screens = {
 
     html += `<h2>Upload photo</h2><div class="card">
       ${areaButtons('upload-area', state.uploadArea)}
-      <input type="file" accept="image/*" id="photo">
-      <p class="muted">Take or choose a photo.</p></div>`;
+      <input type="file" accept="image/*" id="photo" multiple ${state.scanning ? 'disabled' : ''}>
+      <p class="muted">${state.scanning ? 'Reading photo(s)…' : `Take or choose up to ${MAX_PHOTOS} photos.`}</p></div>`;
 
     return html;
   },
@@ -313,7 +324,7 @@ const screens = {
   },
 
   cook() {
-    let html = `<h2>Current Period</h2>`;
+    let html = `<div class="fake">Phase 2: marking a meal cooked doesn't change your saved kitchen yet.</div><h2>Current Period</h2>`;
     if (!state.chosen.length) html += `<p class="muted">No meals picked yet.</p>`;
     if (state.stillHave !== null) {
       const c = state.chosen[state.stillHave];
@@ -352,8 +363,9 @@ function overlay() {
   if (s) {
     let html = '';
     html += `<div class="overlay"><div class="sheet" data-sheet><h2>Confirm ${AREA_LABEL[s.area]} Contents</h2><div class="card">`;
-    if (s.photoUrl) html += `<img class="thumb" src="${s.photoUrl}" alt="Your photo">`;
+    for (const url of s.photoUrls) html += `<img class="thumb" src="${url}" alt="Your photo">`;
     html += `<p class="muted">Review contents below. Uncheck any items that don't belong, correct the names if desired, add any items missed, then select Confirm.</p>`;
+    if (s.unread) html += `<p class="muted"><strong>${UNREAD_MESSAGE}</strong></p>`;
     s.items.forEach((item, i) => {
       html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
         <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
@@ -365,7 +377,7 @@ function overlay() {
     html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
         <button class="small" data-action="scan-add">Add</button></div>
       <div class="buttons"><button data-action="scan-cancel">Cancel</button>
-        <button class="primary" data-action="scan-confirm">Confirm</button></div></div></div></div>`;
+        <button class="primary" data-action="scan-confirm" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : 'Confirm'}</button></div></div></div></div>`;
     return html;
   }
   if (state.detailId !== null) {
@@ -397,6 +409,114 @@ function overlay() {
 }
 
 // ---------------------------------------------------------------------------
+// Talking to the Worker
+// ---------------------------------------------------------------------------
+
+// Runs one save. Shows "Saving…" while it runs, and a plain message if it
+// fails. Returns the new inventory, or null if nothing was saved.
+async function save(request) {
+  if (state.busy) return null;     // ignore double taps
+  state.busy = true;
+  render();
+  try {
+    return await request();
+  } catch (err) {
+    if (err.status !== 401) toast(err.message);
+    return null;
+  } finally {
+    state.busy = false;
+  }
+}
+
+async function loadInventory() {
+  state.loading = true;
+  state.loadError = '';
+  render();
+  try {
+    state.inventory = await api.getInventory();
+  } catch (err) {
+    if (err.status === 401) state.passcodeError = Boolean(localStorage.getItem(PASSCODE_KEY));
+    else state.loadError = `Couldn't load your kitchen. ${err.message}`;
+  } finally {
+    state.loading = false;
+  }
+  render();
+}
+
+// Shrink a photo on the phone before upload: long edge at most
+// MAX_PHOTO_EDGE px, saved as JPEG. Returns the base64 text and a data URL
+// for the thumbnail. The full-size photo never leaves the phone.
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, MAX_PHOTO_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    return { dataUrl, base64: dataUrl.slice(dataUrl.indexOf(',') + 1) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Combine the results of several photos into one review list. The same
+// name seen twice appears once. If the photos disagree on the amount, the
+// less certain one wins (unsure, then low, then enough), following R11.
+const AMOUNT_RANK = { unsure: 0, low: 1, enough: 2 };
+function mergeScans(results) {
+  const byName = new Map();
+  const unknown = [];
+  for (const r of results) {
+    for (const item of r.items) {
+      const prev = byName.get(key(item.name));
+      if (!prev) byName.set(key(item.name), { ...item });
+      else if (AMOUNT_RANK[item.amount] < AMOUNT_RANK[prev.amount]) prev.amount = item.amount;
+    }
+    unknown.push(...r.could_not_identify);
+  }
+  return { items: [...byName.values()], could_not_identify: unknown };
+}
+
+// Read up to MAX_PHOTOS photos, each as its own request, at the same time.
+async function scanPhotos(files, area) {
+  state.scanning = true;
+  render();
+  try {
+    const outcomes = await Promise.allSettled(files.map(async file => {
+      const photo = await shrinkPhoto(file);
+      return { photo, result: await api.scanPhoto(area, photo.base64) };
+    }));
+    if (state.needPasscode) return;
+    const read = outcomes.filter(o => o.status === 'fulfilled' && !o.value.result.retake).map(o => o.value);
+    const failed = outcomes.filter(o => o.status === 'rejected');
+    failed.forEach(o => console.error('Scan failed', o.reason));
+    if (!read.length) {
+      // Nothing to review. A connection or server problem gets its own
+      // message; otherwise the photos just couldn't be read.
+      toast(failed.length ? failed[0].reason.message || 'The photo scan failed. Nothing was saved.' : UNREAD_MESSAGE);
+      return;
+    }
+    const merged = mergeScans(read.map(r => r.result));
+    state.scan = {
+      area,
+      photoUrls: read.map(r => r.photo.dataUrl),
+      // Unsure items start unchecked (DESIGN.md flow step 2).
+      items: merged.items.map(i => ({ ...i, ticked: i.amount !== 'unsure' })),
+      could_not_identify: merged.could_not_identify,
+      unread: files.length - read.length,
+    };
+  } finally {
+    state.scanning = false;
+    render();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Actions: what each button does.
 // ---------------------------------------------------------------------------
 
@@ -409,28 +529,42 @@ const actions = {
     if (input.value.trim()) state.scan.items.push({ name: input.value.trim(), amount: 'enough', ticked: true });
   },
   'scan-cancel': () => { state.scan = null; toast('Scan discarded. Nothing saved.'); },
-  'scan-confirm': () => {
-    // DESIGN.md on-hand rule 3: a new scan of one area replaces that area's
-    // earlier photo items. Manual items and other areas are untouched.
+  'scan-confirm': async () => {
+    // Saved by the Worker in one all-or-nothing step. DESIGN.md on-hand
+    // rule 3: it replaces this area's earlier photo items. If the save
+    // fails, the pop-up stays open with everything as it was.
     const s = state.scan;
-    state.inventory = state.inventory.filter(i => !(i.area === s.area && i.source === 'photo'));
-    for (const item of s.items.filter(i => i.ticked && i.name.trim())) {
-      const existing = findInventory(item.name);
-      if (existing && existing.area === s.area) state.inventory = state.inventory.filter(i => i !== existing);
-      state.inventory.push({ id: newId(), name: item.name.trim(), area: s.area, amount: item.amount, source: 'photo', confirmed: TODAY });
+    const items = s.items.filter(i => i.ticked && i.name.trim()).map(i => ({ name: i.name.trim(), amount: i.amount }));
+    const saved = await save(() => api.confirmScan(s.area, items));
+    if (saved) {
+      state.inventory = saved;
+      state.scan = null;
+      toast('Items confirmed');
     }
-    state.scan = null;
-    toast('Items confirmed');
   },
-  'inv-remove': el => { state.inventory = state.inventory.filter(i => i.id !== Number(el.dataset.id)); },
-  'inv-add': () => {
+  'inv-remove': async el => {
+    const saved = await save(() => api.removeItem(Number(el.dataset.id)));
+    if (saved) state.inventory = saved;
+  },
+  'inv-add': async () => {
     const name = state.manualText.trim();
     if (name && !findInventory(name)) {
-      state.inventory.push({ id: newId(), name, area: state.manualArea, amount: 'enough', source: 'manual', confirmed: TODAY });
+      const saved = await save(() => api.addItem(name, state.manualArea));
+      if (!saved) return;          // keep what was typed so it can be retried
+      state.inventory = saved;
     }
     state.manualText = '';
     state.manualOpen = false;
     state.manualArea = 'fridge';
+  },
+  'retry-load': () => loadInventory(),
+  'passcode-save': () => {
+    const value = $('#passcode').value;
+    if (!value) return;
+    localStorage.setItem(PASSCODE_KEY, value);
+    state.needPasscode = false;
+    state.passcodeError = false;
+    return loadInventory();
   },
   'meal-type': el => { state.mealType = el.dataset.type; },
   'idea-diet': el => { state.diet = el.dataset.diet; },   // never generates
@@ -520,6 +654,15 @@ function currentScreen() {
 }
 
 function render() {
+  if (state.needPasscode) {
+    // Asked once per phone; the app remembers it after that.
+    $('#title').textContent = 'Passcode';
+    $('#screen').innerHTML = `<h2>Enter passcode</h2><div class="card">
+      <input type="password" id="passcode" class="grow" autocomplete="current-password" placeholder="Passcode">
+      ${state.passcodeError ? '<p class="muted">Wrong passcode. Try again.</p>' : ''}
+      <div class="buttons"><button class="primary" data-action="passcode-save">Save</button></div></div>`;
+    return;
+  }
   const name = currentScreen();
   $('#title').textContent = name[0].toUpperCase() + name.slice(1);
   // Keep the pop-up's scroll position when it redraws (for example after
@@ -600,17 +743,11 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', e => {
   const el = e.target;
-  if (el.id === 'photo' && el.files[0]) {
-    // The photo stays in the browser. Phase 2 shrinks and uploads it.
-    const scan = api.scanPhoto(state.uploadArea);
-    state.scan = {
-      area: state.uploadArea,
-      photoUrl: URL.createObjectURL(el.files[0]),
-      // Unsure items start unticked (DESIGN.md flow step 2).
-      items: scan.items.map(i => ({ ...i, ticked: i.amount !== 'unsure' })),
-      could_not_identify: scan.could_not_identify,
-    };
-    render();
+  if (el.id === 'photo' && el.files.length) {
+    const files = [...el.files];
+    el.value = '';                 // lets the same photo be picked again later
+    if (files.length > MAX_PHOTOS) toast(`Only the first ${MAX_PHOTOS} photos were used.`);
+    scanPhotos(files.slice(0, MAX_PHOTOS), state.uploadArea);
   } else if (el.dataset.action === 'scan-name') {
     state.scan.items[el.dataset.i].name = el.value;
   } else if (el.id === 'dislikes') {
@@ -623,4 +760,4 @@ document.addEventListener('change', e => {
 });
 
 window.addEventListener('hashchange', render);
-render();
+loadInventory();

@@ -40,7 +40,7 @@
     .muted { color: var(--muted); font-size: 15px; }
     .check { color: var(--warn); font-size: 14px; font-weight: 600; }
     .fake { background: #fff6d6; border: 1px solid #ecd98a; border-radius: 8px; padding: 6px 10px; font-size: 14px; margin: 8px 0; }
-    button, select, input[type=text], input[type=number], textarea {
+    button, select, input[type=text], input[type=password], input[type=number], textarea {
       font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: 10px 12px; background: #fff; color: var(--text);
     }
     /* touch-action: manipulation stops double-tap zoom on fast taps (like "+"); pinch-zoom still works. */
@@ -56,7 +56,7 @@
     label.row { margin: 6px 0; }
     button.small { min-height: 36px; padding: 6px 10px; font-size: 15px; }
     input[type=checkbox] { width: 24px; height: 24px; }
-    input[type=text] { width: 100%; }
+    input[type=text], input[type=password] { width: 100%; }
     textarea { width: 100%; min-height: 80px; }
     .seg { display: flex; gap: 6px; margin: 8px 0; }
     .seg button { flex: 1; }
