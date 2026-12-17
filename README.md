@@ -84,11 +84,12 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 
 - [ ] First open asks for the passcode. A wrong one says "Wrong passcode. Try again." The right one opens the Kitchen, and it isn't asked again after closing the app.
 - [ ] Scan one fridge photo. The items are real, from your photo. Confirm, close the app fully, reopen: they are still there.
-- [ ] Scan 2 or 3 photos of one area at once. One review pop-up shows all photos, and an item seen in two photos appears once.
+- [ ] Scan 2 or 3 photos of one area at once. One review screen shows all photos, and an item seen in two photos appears once.
+- [ ] Check All checks every box. Zoomed in or turned sideways, checkboxes, Confirm and Cancel still work.
 - [ ] A very dark photo (lens covered) shows "Unable to read photo(s). Unread photos were disregarded."
-- [ ] Rescanning the fridge replaces earlier fridge photo items only. Manual items and the freezer and pantry don't change.
+- [ ] A second fridge scan adds to the fridge. An item already there appears once and takes the newer amount. Nothing else changes.
 - [ ] Add and remove an item by hand. Both survive closing the app.
-- [ ] In Airplane Mode, Confirm shows "Can't reach the server…" and the pop-up stays open. Nothing changes.
+- [ ] In Airplane Mode, Confirm shows "Can't reach the server…" on top of the review, and the review stays open. Nothing changes.
 - [ ] Cloudflare Logs show a "scan" line with the token counts for your scans.
 
 ## Phase 1 tests (still apply)

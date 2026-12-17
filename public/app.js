@@ -355,31 +355,33 @@ const screens = {
   },
 };
 
+// The scan review: its own full screen, in normal page flow. It used to be a
+// pop-up with its own scroll area, but iPhones can miss taps inside one when
+// the page is zoomed or turned (C2). Only Cancel or Confirm leave it.
+function scanReview() {
+  const s = state.scan;
+  let html = `<h2>Confirm ${AREA_LABEL[s.area]} Contents</h2><div class="card">`;
+  for (const url of s.photoUrls) html += `<img class="thumb" src="${url}" alt="Your photo">`;
+  html += `<p class="muted">Review contents below. Uncheck any items that don't belong, correct the names if desired, add any items missed, then select Confirm.</p>`;
+  if (s.unread) html += `<p class="muted"><strong>${UNREAD_MESSAGE}</strong></p>`;
+  if (s.items.length) html += `<p><button class="small" data-action="scan-check-all">Check All</button></p>`;
+  s.items.forEach((item, i) => {
+    html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
+      <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
+      <span class="muted">${item.amount}</span></div>`;
+  });
+  if (s.could_not_identify.length) {
+    html += `<p class="muted"><strong>Could not identify:</strong> ${s.could_not_identify.map(esc).join('; ')}</p>`;
+  }
+  html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
+      <button class="small" data-action="scan-add">Add</button></div>
+    <div class="buttons"><button data-action="scan-cancel">Cancel</button>
+      <button class="primary" data-action="scan-confirm" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : 'Confirm'}</button></div></div>`;
+  return html;
+}
+
 // Pop-up sheets drawn over the current screen.
 function overlay() {
-  // After a photo is chosen, the scan review opens as a pop-up. Tapping
-  // outside it does nothing: only Cancel or Confirm close it.
-  const s = state.scan;
-  if (s) {
-    let html = '';
-    html += `<div class="overlay"><div class="sheet" data-sheet><h2>Confirm ${AREA_LABEL[s.area]} Contents</h2><div class="card">`;
-    for (const url of s.photoUrls) html += `<img class="thumb" src="${url}" alt="Your photo">`;
-    html += `<p class="muted">Review contents below. Uncheck any items that don't belong, correct the names if desired, add any items missed, then select Confirm.</p>`;
-    if (s.unread) html += `<p class="muted"><strong>${UNREAD_MESSAGE}</strong></p>`;
-    s.items.forEach((item, i) => {
-      html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
-        <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
-        <span class="muted">${item.amount}</span></div>`;
-    });
-    if (s.could_not_identify.length) {
-      html += `<p class="muted"><strong>Could not identify:</strong> ${s.could_not_identify.map(esc).join('; ')}</p>`;
-    }
-    html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
-        <button class="small" data-action="scan-add">Add</button></div>
-      <div class="buttons"><button data-action="scan-cancel">Cancel</button>
-        <button class="primary" data-action="scan-confirm" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : 'Confirm'}</button></div></div></div></div>`;
-    return html;
-  }
   if (state.detailId !== null) {
     const m = findMeal(state.detailId);
     const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
@@ -510,6 +512,7 @@ async function scanPhotos(files, area) {
       could_not_identify: merged.could_not_identify,
       unread: files.length - read.length,
     };
+    window.scrollTo(0, 0);
   } finally {
     state.scanning = false;
     render();
@@ -524,6 +527,7 @@ const actions = {
   'upload-area': el => { state.uploadArea = el.dataset.area; },
   'manual-area': el => { state.manualArea = el.dataset.area; state.manualOpen = true; state.refocusManual = true; },
   'scan-tick': el => { state.scan.items[el.dataset.i].ticked = el.checked; },
+  'scan-check-all': () => { state.scan.items.forEach(i => { i.ticked = true; }); },
   'scan-add': () => {
     const input = $('#scan-add');
     if (input.value.trim()) state.scan.items.push({ name: input.value.trim(), amount: 'enough', ticked: true });
@@ -663,15 +667,17 @@ function render() {
       <div class="buttons"><button class="primary" data-action="passcode-save">Save</button></div></div>`;
     return;
   }
+  // While a scan is being reviewed, the review is the whole screen and the
+  // bottom bar is hidden, so the only ways out are Cancel and Confirm.
+  document.body.classList.toggle('reviewing', Boolean(state.scan));
+  if (state.scan) {
+    $('#title').textContent = 'Kitchen';
+    $('#screen').innerHTML = scanReview();
+    return;
+  }
   const name = currentScreen();
   $('#title').textContent = name[0].toUpperCase() + name.slice(1);
-  // Keep the pop-up's scroll position when it redraws (for example after
-  // selecting a checkbox), so the list doesn't jump back to the top.
-  const oldSheet = $('.sheet');
-  const scroll = oldSheet ? oldSheet.scrollTop : 0;
   $('#screen').innerHTML = screens[name]() + overlay();
-  const newSheet = $('.sheet');
-  if (newSheet) newSheet.scrollTop = scroll;
   document.querySelectorAll('nav a').forEach(a => {
     if (a.getAttribute('href') === '#' + name) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');

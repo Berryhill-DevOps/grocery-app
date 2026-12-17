@@ -47,7 +47,7 @@ These are my requirements. Proposed design rules appear in later sections.
 One planning session runs from photos to a copied Walmart list. Counts and defaults marked here are proposals.
 
 1. **Open and update photos.** Pick an area (Fridge, Freezer or Pantry), then take or choose up to 5 photos of it at once. Skipping is allowed. Each photo is read separately and the results are combined into one review pop-up: an item seen in two photos shows once, and if the photos disagree on the amount, the less certain one wins (unsure, then low, then enough). Photos that can't be read are dropped with the note "Unable to read photo(s). Unread photos were disregarded." Cancel discards the scan and saves nothing.
-2. **Confirm what was found.** The review opens as a pop-up. AI lists the items. I deselect mistakes and add anything missed. Unsure items start deselected.
+2. **Confirm what was found.** The review opens on its own as a full screen; the bottom bar hides until Cancel or Confirm. AI lists the items, and Check All checks every box. I deselect mistakes and add anything missed. Unsure items start deselected.
 3. **Get meal options.** Pick Breakfast, Lunch or Dinner. About 10 complete-meal ideas for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing.
 4. **Change up the options.** "Generate New Ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 1 minute with a countdown (Phase 3: the Worker enforces the same limit). The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
 5. **Pick meals and set servings** for each one.
@@ -58,7 +58,7 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 
 | Screen | What it does |
 | --- | --- |
-| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), manual add with a location choice, then Upload Photo. The confirm step is a pop-up that only Cancel or Confirm closes |
+| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), manual add with a location choice, then Upload Photo. The confirm step is its own full screen that only Cancel or Confirm leaves |
 | Ideas | Meal type (Breakfast, Lunch, Dinner), diet filter, hint, Generate New Ideas, pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy |
 | Cook | The Current Period: picked meals, mark cooked, undo, and "Start a new Period" |
@@ -110,7 +110,7 @@ The app removes something from my shopping list only when there is good evidence
 
 1. An item counts as on hand only after I confirm it from a photo or add it myself.
 2. Only items marked "enough" are skipped. "Low" or "unsure" stays on the list with a "check" note.
-3. A new scan of one area replaces that area's earlier photo items. Anything not seen again is treated as gone.
+3. A new scan of one area adds to what is already on hand there. An item already listed in that area is not added again; it takes the newer scan's amount. Nothing is removed by a scan: items leave only through Remove or cooking. (Phase 4: a duplicate adds to the existing quantity.)
 4. Marking a meal cooked removes all its on-hand ingredients, including spices and oils.
 5. Undo restores them if I marked the wrong meal.
 6. Items bought at pickup count only after the next photo or manual add.

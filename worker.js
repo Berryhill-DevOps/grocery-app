@@ -134,10 +134,12 @@ async function removeItem(id, env) {
   return reply({ items: await listInventory(env) });
 }
 
-// Save what the user confirmed from a scan. DESIGN.md on-hand rule 3: this
-// replaces that area's earlier photo items; manual items and other areas
-// stay. All statements run as one D1 batch, which is one transaction: if
-// any part fails, nothing changes.
+// Save what the user confirmed from a scan. A scan adds to what is already
+// on hand (change C1, replacing the old "rescan replaces" rule 3): an item
+// already in that area is not added again, it just takes the newer amount.
+// Nothing is removed here; items leave only through Remove (or cooking,
+// Phase 4). All statements run as one D1 batch, which is one transaction:
+// if any part fails, nothing changes.
 async function confirmScan(request, env) {
   const body = await readJson(request);
   if (!AREAS.includes(body.area)) throw new BadRequest('Unknown area.');
@@ -155,18 +157,23 @@ async function confirmScan(request, env) {
   }
 
   const when = now();
-  const statements = [
-    env.DB.prepare("DELETE FROM inventory WHERE area = ? AND source = 'photo'").bind(body.area),
-  ];
+  const statements = [];
   for (const item of items) {
     statements.push(
-      env.DB.prepare('DELETE FROM inventory WHERE area = ? AND name = ? COLLATE NOCASE').bind(body.area, item.name),
-      env.DB.prepare("INSERT INTO inventory (name, area, amount, source, confirmed) VALUES (?, ?, ?, 'photo', ?)")
-        .bind(item.name, body.area, item.amount, when),
+      // Already there: take the newer amount and confirmed time.
+      env.DB.prepare('UPDATE inventory SET amount = ?, confirmed = ? WHERE area = ? AND name = ? COLLATE NOCASE')
+        .bind(item.amount, when, body.area, item.name),
+      // Not there yet: add it.
+      env.DB.prepare(`INSERT INTO inventory (name, area, amount, source, confirmed)
+          SELECT ?, ?, ?, 'photo', ? WHERE NOT EXISTS
+          (SELECT 1 FROM inventory WHERE area = ? AND name = ? COLLATE NOCASE)`)
+        .bind(item.name, body.area, item.amount, when, body.area, item.name),
     );
   }
-  const results = await env.DB.batch(statements);
-  log('confirm', { area: body.area, saved: items.length, replaced: results[0].meta.changes });
+  const results = statements.length ? await env.DB.batch(statements) : [];
+  const updated = results.filter((r, i) => i % 2 === 0).reduce((n, r) => n + r.meta.changes, 0);
+  const added = results.filter((r, i) => i % 2 === 1).reduce((n, r) => n + r.meta.changes, 0);
+  log('confirm', { area: body.area, added, updated });
   return reply({ items: await listInventory(env) });
 }
 

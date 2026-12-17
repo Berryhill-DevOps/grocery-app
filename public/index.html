@@ -21,6 +21,9 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
+      /* Stop iPhone enlarging text when the phone is turned sideways. */
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
       font: 17px/1.4 -apple-system, system-ui, sans-serif;
       color: var(--text);
       background: var(--bg);
@@ -50,6 +53,7 @@
     .buttons { display: flex; gap: 8px; }
     .buttons button { flex: 1; }
     .card.tap { cursor: pointer; }
+    body.reviewing nav { display: none; }
     .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-end; z-index: 30; }
     .sheet { background: var(--bg); width: 100%; max-height: 85vh; overflow-y: auto; border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
     .sheet h3 { margin: 0 0 8px; }
@@ -69,7 +73,7 @@
     }
     nav a { flex: 1; text-align: center; padding: 12px 0; color: var(--muted); text-decoration: none; font-size: 14px; }
     nav a[aria-current=page] { color: var(--green); font-weight: 700; }
-    #toast { position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); background: #1d1d1b; color: #fff; padding: 12px; border-radius: 10px; display: none; }
+    #toast { position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); background: #1d1d1b; color: #fff; padding: 12px; border-radius: 10px; display: none; z-index: 50; }
   </style>
 </head>
 <body>
