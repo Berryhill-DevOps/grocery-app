@@ -29,13 +29,14 @@ const MAX_IMAGE_CHARS = 5 * 1024 * 1024;   // base64 text; the phone sends far l
 
 const DIETS = ['Keto', 'Low-carb', 'No Diet'];
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
-const IDEAS_SHOWN = 6;                     // ideas on screen per diet and meal type
+const IDEAS_SHOWN = 6;                     // ideas per Generate, all new each time (C3)
 const EXTRA_IDEAS = 2;                     // asked for on top, in case dislikes remove some
 const GENERATE_COOLDOWN_MS = 60 * 1000;    // 1 minute between Generate calls
 const AVOID_LIMIT = 60;                    // past meal names sent as "don't repeat"
 const MAX_DISLIKE = 40;
 const MAX_DISLIKES = 50;
 const MAX_HINT = 80;
+const MAX_DESCRIPTION = 1000;              // full descriptions (C2)
 const DEFAULT_SETTINGS = { diet: 'Keto', servings: '2' };
 
 // Diet presets (docs/phase0-results.md). One at a time.
@@ -480,15 +481,14 @@ function cooldownUntil(settings) {
   return Number.isFinite(last) ? last + GENERATE_COOLDOWN_MS : 0;
 }
 
-// Generate New Ideas: keeps the ideas you picked (keepIds), replaces the rest.
+// Generate New Ideas: replaces all the ideas on screen with new ones (C3).
+// Picked meals are not affected: they live in the Current Period (Cook).
 async function generate(request, env) {
   const body = await readJson(request);
   if (!MEAL_TYPES.includes(body.mealType)) throw new BadRequest('Unknown meal type.');
   if (!DIETS.includes(body.diet)) throw new BadRequest('Unknown diet.');
   const hint = typeof body.hint === 'string' ? body.hint.trim().replace(/\s+/g, ' ').slice(0, MAX_HINT) : '';
-  const keepIds = Array.isArray(body.keepIds) ? body.keepIds.filter(Number.isInteger).slice(0, IDEAS_SHOWN) : [];
-  const need = IDEAS_SHOWN - keepIds.length;
-  if (need < 1) throw new BadRequest('All ideas are picked. Unpick one to get new ideas.');
+  const need = IDEAS_SHOWN;
 
   // The 1-minute wait, enforced here as well as on the phone, so the AI
   // can't be called faster than that whatever the phone does.
@@ -503,11 +503,10 @@ async function generate(request, env) {
 
   const items = (await listInventory(env)).map(i => i.name);
   const dislikes = (await listDislikes(env)).map(d => d.name);
-  const kept = await getMeals(env, keepIds);
   const { results: pastRows } = await env.DB
     .prepare('SELECT name FROM meals WHERE diet = ? AND meal_type = ? ORDER BY id DESC LIMIT ?')
     .bind(body.diet, body.mealType, AVOID_LIMIT).all();
-  const avoid = [...new Set([...kept.map(m => m.name), ...pastRows.map(r => r.name)])];
+  const avoid = [...new Set(pastRows.map(r => r.name))];
 
   const prompt = mealPrompt({ count: need + EXTRA_IDEAS, mealType: body.mealType, diet: body.diet, dislikes, items, hint, avoid });
   const content = [{ type: 'text', text: prompt }];
@@ -538,13 +537,13 @@ async function generate(request, env) {
       .bind(m.name, m.description, body.mealType, body.diet, JSON.stringify(m.main_ingredients),
         JSON.stringify(m.items_used), JSON.stringify(m.items_missing), MEAL_PROMPT_VERSION, startedAt));
     const results = inserts.length ? await env.DB.batch(inserts) : [];
-    const ids = [...kept.map(m => m.id), ...results.map(r => r.results[0].id)];
+    const ids = results.map(r => r.results[0].id);
     await env.DB.prepare(`INSERT INTO idea_sets (diet, meal_type, meal_ids) VALUES (?, ?, ?)
         ON CONFLICT (diet, meal_type) DO UPDATE SET meal_ids = excluded.meal_ids`)
       .bind(body.diet, body.mealType, JSON.stringify(ids)).run();
     log('generate', {
       meal_type: body.mealType, diet: body.diet, hint: Boolean(hint), attempt,
-      returned: parsed.returned, kept: kept.length, added: fresh.length,
+      returned: parsed.returned, added: fresh.length,
       dropped_dislike: parsed.droppedDislike, dropped_repeat: parsed.droppedRepeat, dropped_invalid: parsed.droppedInvalid,
       moved_to_missing: parsed.movedToMissing, ...usage,
     });
@@ -576,7 +575,7 @@ function parseMeals(text, { items, dislikes, avoid }) {
     const name = cleanName(raw && raw.name, 80);
     const list = v => (Array.isArray(v) ? v : []).map(x => cleanName(x, MAX_NAME)).filter(Boolean).slice(0, 30);
     if (!name) { out.droppedInvalid++; continue; }
-    const description = typeof raw.description === 'string' ? raw.description.trim().slice(0, 200) : '';
+    const description = typeof raw.description === 'string' ? raw.description.trim().slice(0, MAX_DESCRIPTION) : '';
     const used = [];
     const missing = list(raw.items_missing);
     for (const n of list(raw.items_used)) {

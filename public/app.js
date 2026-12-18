@@ -84,8 +84,8 @@ const api = {
     return (await callWorker('DELETE', `/api/dislikes/${id}`)).dislikes;
   },
   // The only call that reaches the AI for meals. Returns { ideas, cooldownUntil }.
-  async generate(mealType, diet, hint, keepIds) {
-    return callWorker('POST', '/api/generate', { mealType, diet, hint, keepIds });
+  async generate(mealType, diet, hint) {
+    return callWorker('POST', '/api/generate', { mealType, diet, hint });
   },
   async pick(mealId, servings) {
     return (await callWorker('POST', '/api/period', { mealId, servings })).period;
@@ -170,6 +170,22 @@ function findMeal(id) {
   }
   const c = state.chosen.find(p => p.meal.id === id);
   return c ? c.meal : null;
+}
+
+// C1: fewest missing ingredients first; then fewest ingredients in total;
+// then A to Z by name.
+function sortIdeas(ideas) {
+  const total = m => m.items_used.length + m.items_missing.length;
+  return [...ideas].sort((a, b) =>
+    a.items_missing.length - b.items_missing.length || total(a) - total(b) || a.name.localeCompare(b.name));
+}
+
+// Servings − / + for a picked meal (used on Ideas and Cook).
+function servingsRow(c) {
+  return `<div class="row"><span class="grow muted">Servings</span>
+    <button class="small" data-action="servings" data-id="${c.meal.id}" data-step="-1" aria-label="Fewer servings">−</button>
+    <strong>${c.servings}</strong>
+    <button class="small" data-action="servings" data-id="${c.meal.id}" data-step="1" aria-label="More servings">+</button></div>`;
 }
 
 // The saved Current Period, keeping what cooking removed in this session
@@ -263,7 +279,7 @@ const screens = {
   },
 
   ideas() {
-    const ideas = state.ideas[ideasKey()] || [];
+    const ideas = sortIdeas(state.ideas[ideasKey()] || []);
     const wait = cooldownLeft();
     let html = `<div class="seg">${MEAL_TYPES.map(t =>
       `<button data-action="meal-type" data-type="${t}" aria-pressed="${state.mealType === t}">${t}</button>`).join('')}</div>`;
@@ -281,12 +297,7 @@ const screens = {
       html += `<div class="card tap" data-action="detail" data-id="${m.id}"><div class="row"><div class="grow"><strong>${esc(m.name)}</strong>
           <div class="muted">${m.main_ingredients.map(esc).join(', ')} · Missing Ingredients: ${m.items_missing.length}</div></div>
           <button class="small" data-action="pick" data-id="${m.id}">${picked ? 'Picked ✓' : 'Pick'}</button></div>`;
-      if (picked) {
-        html += `<div class="row"><span class="grow muted">Servings</span>
-          <button class="small" data-action="servings" data-id="${m.id}" data-step="-1" aria-label="Fewer servings">−</button>
-          <strong>${picked.servings}</strong>
-          <button class="small" data-action="servings" data-id="${m.id}" data-step="1" aria-label="More servings">+</button></div>`;
-      }
+      if (picked) html += servingsRow(picked);
       html += `</div>`;
     }
     return html;
@@ -328,9 +339,11 @@ const screens = {
     }
     state.chosen.forEach((c, i) => {
       const cooked = c.status === 'cooked';
-      html += `<div class="card row"><div class="grow"><strong>${esc(c.meal.name)}</strong>
+      // Tapping the card opens the same ingredients window as on Ideas (C4).
+      html += `<div class="card tap" data-action="detail" data-id="${c.meal.id}"><div class="row"><div class="grow"><strong>${esc(c.meal.name)}</strong>
           <div class="muted">${c.meal.meal_type} · ${c.servings} servings${cooked ? ' · cooked' : ''}${c.carried ? ' · carried over' : ''}</div></div>
-        <button class="small" data-action="${cooked ? 'undo-cooked' : 'mark-cooked'}" data-i="${i}">${cooked ? 'Undo' : 'Mark cooked'}</button></div>`;
+        <button class="small" data-action="${cooked ? 'undo-cooked' : 'mark-cooked'}" data-i="${i}">${cooked ? 'Undo' : 'Mark cooked'}</button></div>
+        ${cooked ? '' : servingsRow(c)}</div>`;
     });
     html += `<p><button data-action="period-start" style="width:100%">Start a new Period</button></p>`;
     return html;
@@ -580,15 +593,13 @@ const actions = {
   'idea-diet': el => { state.diet = el.dataset.diet; },   // never generates
   generate: async () => {
     if (cooldownLeft() || state.generating) return;
-    // Keep picked ideas; the Worker replaces the rest with new ones. If it
-    // fails, the ideas on screen stay as they are.
-    const shown = state.ideas[ideasKey()] || [];
-    const keepIds = shown.filter(m => chosenEntry(m.id)).map(m => m.id);
+    // The Worker replaces all 6 ideas with new ones (C3); picked meals stay
+    // on Cook. If it fails, the ideas on screen stay as they are.
     const forKey = ideasKey();
     state.generating = true;
     render();
     try {
-      const res = await api.generate(state.mealType, state.diet, state.hint, keepIds);
+      const res = await api.generate(state.mealType, state.diet, state.hint);
       state.ideas[forKey] = res.ideas;
       state.cooldownUntil = res.cooldownUntil;
     } catch (err) {

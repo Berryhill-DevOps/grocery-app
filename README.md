@@ -97,9 +97,12 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Ideas: Generate shows 6 real meals for your diet and meal type, with 2 main ingredients and the missing count.
 - [ ] No idea uses a dislike, including in sauces (tap a card to see all ingredients).
 - [ ] "have" items in a meal are really in your kitchen.
-- [ ] Generate again: picked meals stay, the rest are new, not repeats.
+- [ ] Ideas are sorted: fewest missing first, then fewest ingredients, then A to Z.
+- [ ] Tap a card: the full description shows, not cut off.
+- [ ] Generate again: all 6 cards are new, not repeats. Your picks are still on Cook.
+- [ ] Cook: tap a meal to open its ingredients. Servings − / + works there and is saved.
 - [ ] A hint like "soups" changes the ideas.
-- [ ] Ideas, picks and servings are still there after closing the app. Switching diet or meal type never generates.
+- [ ] Ideas, and picks and servings on Cook, are still there after closing the app. Switching diet or meal type never generates.
 - [ ] List and Cook use your picked meals. Start a new Period with a carry-over survives closing the app.
 
 ## Phase 2 tests (on the iPhone)
