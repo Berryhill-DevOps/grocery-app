@@ -130,7 +130,8 @@ The app removes something from my shopping list only when there is good evidence
 
 - API key stored as a Worker secret, never in the app or the code repository.
 - Passcode required on every backend request, compared in constant time. It is typed once per phone and remembered there. If the secret is missing, every request is refused.
-- Each scan, save, removal and refused request writes one log line (Workers Logs) with the time, area, item counts and tokens used. The passcode, API key and photos are never logged.
+- Each scan, save, removal and refused request writes one log line (Workers Logs, under Observability in the Cloudflare dashboard) with the time, area, item counts, tokens used and, for AI calls, seconds taken. The passcode, API key and photos are never logged.
+- Generate turns off the model's default thinking step and locks the reply to the meal JSON shape (structured outputs). Thinking added about 4,000 hidden tokens and 20+ seconds per call, and a bad-JSON reply forced a retry. Code checks still run on every reply.
 - A spending limit or small prepaid balance on the AI account.
 - Photos are sent for scanning and not saved by my app. The AI provider's own retention terms still apply.
 

@@ -37,6 +37,35 @@ const MAX_DISLIKE = 40;
 const MAX_DISLIKES = 50;
 const MAX_HINT = 80;
 const MAX_DESCRIPTION = 1000;              // full descriptions (C2)
+
+// The exact shape a Generate reply must have. Sent to the API as a
+// structured output ("JSON lock"), so the reply is always valid JSON in this
+// shape. parseMeals() still checks everything, because the lock does not
+// apply when the model refuses or runs out of tokens.
+// Allowed keywords: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+const stringList = { type: 'array', items: { type: 'string' } };
+const MEALS_SCHEMA = {
+  type: 'object',
+  properties: {
+    meals: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          description: { type: 'string' },
+          main_ingredients: stringList,
+          items_used: stringList,
+          items_missing: stringList,
+        },
+        required: ['name', 'description', 'main_ingredients', 'items_used', 'items_missing'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['meals'],
+  additionalProperties: false,
+};
 const DEFAULT_SETTINGS = { diet: 'Keto', servings: '2' };
 
 // Diet presets (docs/phase0-results.md). One at a time.
@@ -255,12 +284,12 @@ async function scan(request, env) {
       answer = await callModel(env, content, 8000);
     } catch (err) {
       lastProblem = err.message;
-      log('scan_attempt_failed', { area: body.area, attempt, problem: lastProblem });
+      log('scan_attempt_failed', { area: body.area, attempt, problem: lastProblem, seconds: err.seconds });
       if (!err.retryable) break;
       continue;
     }
     const result = parseScan(answer.text);
-    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens };
+    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens, seconds: answer.seconds };
     if (result.ok) {
       log('scan', {
         area: body.area, attempt, retake: result.retake,
@@ -321,8 +350,18 @@ function parseScan(text) {
 // Returns { text, usage }. Throws an Error with .retryable on failure.
 // ---------------------------------------------------------------------------
 
-async function callModel(env, content, maxTokens) {
+// options.schema:   lock the reply to this JSON shape (structured outputs).
+// options.noThinking: skip Haiku 5.5's thinking step, which is on by default
+//   and made Generate slow (about 4,000 hidden tokens per call).
+// Returns { text, usage, seconds }; errors carry seconds too, for the logs.
+async function callModel(env, content, maxTokens, options = {}) {
   if (!env.ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY secret is not set'), { retryable: false });
+
+  const started = Date.now();
+  const seconds = () => Math.round((Date.now() - started) / 100) / 10;
+  const request = { model: MODEL, max_tokens: maxTokens, messages: [{ role: 'user', content }] };
+  if (options.noThinking) request.thinking = { type: 'disabled' };
+  if (options.schema) request.output_config = { format: { type: 'json_schema', schema: options.schema } };
 
   let res;
   try {
@@ -335,15 +374,11 @@ async function callModel(env, content, maxTokens) {
         'x-api-key': env.ANTHROPIC_API_KEY,
         'anthropic-version': API_VERSION,
       },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: maxTokens,
-        messages: [{ role: 'user', content }],
-      }),
+      body: JSON.stringify(request),
       signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     });
   } catch (err) {
-    throw Object.assign(new Error(`model request failed: ${err.name}`), { retryable: true });
+    throw Object.assign(new Error(`model request failed: ${err.name}`), { retryable: true, seconds: seconds() });
   }
 
   if (!res.ok) {
@@ -352,15 +387,15 @@ async function callModel(env, content, maxTokens) {
     const retryable = res.status === 429 || res.status >= 500;
     let detail = '';
     try { detail = (await res.json()).error.type; } catch { /* body was not JSON */ }
-    throw Object.assign(new Error(`model returned HTTP ${res.status} ${detail}`.trim()), { retryable });
+    throw Object.assign(new Error(`model returned HTTP ${res.status} ${detail}`.trim()), { retryable, seconds: seconds() });
   }
 
   const data = await res.json();
   if (data.stop_reason === 'refusal' || data.stop_reason === 'max_tokens') {
-    throw Object.assign(new Error(`model stopped early: ${data.stop_reason}`), { retryable: true });
+    throw Object.assign(new Error(`model stopped early: ${data.stop_reason}`), { retryable: true, seconds: seconds() });
   }
   const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-  return { text, usage: data.usage || {} };
+  return { text, usage: data.usage || {}, seconds: seconds() };
 }
 
 // ---------------------------------------------------------------------------
@@ -515,14 +550,14 @@ async function generate(request, env) {
   for (let attempt = 1; attempt <= 2; attempt++) {
     let answer;
     try {
-      answer = await callModel(env, content, 16000);
+      answer = await callModel(env, content, 16000, { schema: MEALS_SCHEMA, noThinking: true });
     } catch (err) {
       lastProblem = err.message;
-      log('generate_attempt_failed', { attempt, problem: lastProblem });
+      log('generate_attempt_failed', { attempt, problem: lastProblem, seconds: err.seconds });
       if (!err.retryable) break;
       continue;
     }
-    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens };
+    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens, seconds: answer.seconds };
     const parsed = parseMeals(answer.text, { items, dislikes, avoid });
     if (!parsed.ok) {
       lastProblem = parsed.problem;

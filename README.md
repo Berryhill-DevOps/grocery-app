@@ -100,6 +100,7 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Ideas are sorted: fewest missing first, then fewest ingredients, then A to Z.
 - [ ] Tap a card: the full description shows, not cut off.
 - [ ] Generate again: all 6 cards are new, not repeats. Your picks are still on Cook, and the pop-up says "Picked ideas added to Period!" (not shown if nothing was picked).
+- [ ] Generate 3 or 4 times in a row (after each countdown). Each comes back in a few seconds. In Observability, each `generate` line shows `attempt: 1` and `seconds` under 15.
 - [ ] Cook: tap a meal to open its ingredients. Servings − / + works there and is saved.
 - [ ] A hint like "soups" changes the ideas.
 - [ ] Ideas, and picks and servings on Cook, are still there after closing the app. Switching diet or meal type never generates.
