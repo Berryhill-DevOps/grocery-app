@@ -108,7 +108,7 @@ const DIET_RULES = {
 
 // Meal prompt v3 = v2 (accepted in Phase 0) plus: the 2 main ingredients for
 // each card, your optional hint, and a "don't repeat" list so new ideas are new.
-const MEAL_PROMPT_VERSION = 'v3';
+const MEAL_PROMPT_VERSION = 'v4';
 function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid }) {
   return [
     `Suggest ${count} ${mealType} ideas.`,
@@ -121,6 +121,7 @@ function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid }) {
     avoid.length ? `Do not suggest any of these meals again, or close variations of them: ${avoid.join('; ')}.` : '',
     'items_used may only contain names copied exactly from my list. Everything else the meal needs goes in items_missing.',
     'main_ingredients: the 2 ingredients that define the meal.',
+    'Name every ingredient the way a grocery store sells it, never by a dish name: "spaghetti pasta", not "spaghetti".',
     'Return JSON only, with each meal on its own line: {"meals": [{"name": "", "description": "", "main_ingredients": ["", ""], "items_used": [], "items_missing": []}]}.',
   ].filter(Boolean).join('\n');
 }
@@ -188,6 +189,7 @@ export default {
       if (request.method === 'DELETE' && period) return await unpickMeal(Number(period[1]), env);
       if (request.method === 'PATCH' && period) return await updatePeriodMeal(Number(period[1]), request, env);
       if (route === 'POST /api/inventory') return await addManual(request, env);
+      if (route === 'POST /api/inventory/clear') return await clearArea(request, env);
       if (route === 'POST /api/scan') return await scan(request, env);
       if (route === 'POST /api/scan/confirm') return await confirmScan(request, env);
       const remove = url.pathname.match(/^\/api\/inventory\/(\d+)$/);
@@ -252,6 +254,17 @@ async function addManual(request, env) {
       .bind(name, body.area, now()).run();
     log('add', { name, area: body.area });
   }
+  return reply({ items: await listInventory(env) });
+}
+
+// "Clear All" for one area (Phase 4 C5). The phone asks to confirm first.
+// The log line names every item removed, so there is a record of what went.
+async function clearArea(request, env) {
+  const body = await readJson(request);
+  if (!AREAS.includes(body.area)) throw new BadRequest('Unknown area.');
+  const { results } = await env.DB.prepare('SELECT name FROM inventory WHERE area = ?').bind(body.area).all();
+  await env.DB.prepare('DELETE FROM inventory WHERE area = ?').bind(body.area).run();
+  log('clear_area', { area: body.area, count: results.length, names: results.map(r => r.name) });
   return reply({ items: await listInventory(env) });
 }
 

@@ -66,6 +66,9 @@ const api = {
   async removeItem(id) {
     return (await callWorker('DELETE', `/api/inventory/${id}`)).items;
   },
+  async clearArea(area) {
+    return (await callWorker('POST', '/api/inventory/clear', { area })).items;
+  },
   // One photo per request. Returns { items, could_not_identify } or { retake: true }.
   async scanPhoto(area, image) {
     return callWorker('POST', '/api/scan', { area, image, mediaType: 'image/jpeg' });
@@ -145,10 +148,11 @@ const state = {
   chosen: [],               // Current Period (saved): [{ id, meal, servings, status: 'chosen'|'cooked', carried }]
   marks: {},                // item name (lower case) -> 'have' | 'buy' (List taps, saved)
   haveFor: null,            // item name whose "Have it" location choice is open
-  haveArea: 'pantry',
+  haveArea: 'fridge',
   building: new Set(),      // meal ids whose amounts are being fetched
   buildFailed: new Set(),   // meal ids whose amounts failed this time; retried on the next List visit
-  stillHave: null,          // { periodId, mealName, items: [{ id, name, ticked }] } after Mark cooked
+  stillHave: null,          // { periodId, items: [{ id, name, area, ticked }] } after Mark cooked
+  clearArea: null,          // area whose "Clear All" is waiting to be confirmed
   periodStep: null,         // null | 'confirm' | 'carry'
   settings: { diet: 'Keto', servings: 2 },
 };
@@ -349,8 +353,9 @@ const screens = {
         <p><button class="small" data-action="retry-load">Try again</button></p>`;
     }
     for (const area of (state.loading || state.loadError) ? [] : AREAS) {
-      html += `<p><strong>${AREA_LABEL[area]}</strong></p>`;
       const inArea = state.inventory.filter(i => i.area === area);
+      html += `<div class="row"><strong class="grow">${AREA_LABEL[area]}</strong>
+        ${inArea.length ? `<button class="small" data-action="clear-area" data-area="${area}">Clear All</button>` : ''}</div>`;
       if (!inArea.length) html += `<p class="muted">Nothing confirmed yet.</p>`;
       for (const source of ['photo', 'manual']) {
         const items = inArea.filter(i => i.source === source).sort((a, b) => a.name.localeCompare(b.name));
@@ -439,9 +444,11 @@ const screens = {
     if (state.stillHave) {
       const s = state.stillHave;
       html += `<div class="card"><strong>Still have any of these?</strong>
-        <p class="muted">Marking ${esc(s.mealName)} cooked removed these from your kitchen. Spices and oils are already selected. Select any you still have.</p>`;
+        <p class="muted">Marking this meal cooked removed these from your kitchen. Select any you still have.</p>`;
+      // C4: the area shows on each line, so an item kept in two areas is clear.
       s.items.forEach((item, i) => {
-        html += `<label class="row"><input type="checkbox" class="still-have" data-i="${i}" ${item.ticked ? 'checked' : ''}> ${esc(item.name)}</label>`;
+        html += `<label class="row"><input type="checkbox" class="still-have" data-i="${i}" ${item.ticked ? 'checked' : ''}> ${esc(item.name)}
+          <span class="muted">· ${AREA_LABEL[item.area] || ''}</span></label>`;
       });
       html += `<p><button class="primary" data-action="still-have-done">Done</button></p></div>`;
     }
@@ -511,6 +518,14 @@ function overlay() {
       <h2>Missing (${m.items_missing.length})</h2>
       ${m.items_missing.length ? `<ul>${need}</ul>` : '<p>Nothing. You have everything.</p>'}
       <button class="primary" data-action="close-sheet">Close</button></div></div>`;
+  }
+  if (state.clearArea) {
+    const label = AREA_LABEL[state.clearArea];
+    const count = state.inventory.filter(i => i.area === state.clearArea).length;
+    return `<div class="overlay"><div class="sheet" data-sheet><h3>Clear all ${label} items?</h3>
+      <p class="muted">This removes ${count} item${count === 1 ? '' : 's'} from your ${label}.</p>
+      <div class="buttons"><button data-action="clear-cancel">Cancel</button>
+        <button class="primary" data-action="clear-yes">Clear All</button></div></div></div>`;
   }
   if (state.periodStep === 'confirm') {
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Start a new Period?</h3>
@@ -675,6 +690,16 @@ const actions = {
       toast('Items confirmed');
     }
   },
+  'clear-area': el => { state.clearArea = el.dataset.area; },
+  'clear-cancel': () => { state.clearArea = null; },
+  'clear-yes': async () => {
+    const area = state.clearArea;
+    const items = await save(() => api.clearArea(area));
+    if (!items) return;            // the question stays open so it can be retried
+    state.inventory = items;
+    state.clearArea = null;
+    toast(`${AREA_LABEL[area]} cleared`);
+  },
   'inv-remove': async el => {
     const saved = await save(() => api.removeItem(Number(el.dataset.id)));
     if (saved) state.inventory = saved;
@@ -742,11 +767,10 @@ const actions = {
     if (data) setPeriod(data.period);
   },
   // "Have it" asks where the item lives, then adds it to the kitchen (answer 3).
-  // Starts on the area it's already in, or Pantry.
+  // Always starts on Fridge, the far-left option (change C1).
   'have-it': el => {
-    const inv = findInventory(el.dataset.name);
     state.haveFor = key(el.dataset.name);
-    state.haveArea = inv ? inv.area : 'pantry';
+    state.haveArea = 'fridge';
   },
   'have-area': el => { state.haveArea = el.dataset.area; },
   'have-cancel': () => { state.haveFor = null; },
@@ -784,7 +808,7 @@ const actions = {
     // Answer 4: spices and oils (staples) start ticked.
     const staples = new Set((c.meal.ingredients || []).filter(i => i.staple).map(i => key(i.name)));
     state.stillHave = data.removed.length
-      ? { periodId: c.id, mealName: c.meal.name, items: data.removed.map(i => ({ id: i.id, name: i.name, ticked: staples.has(key(i.name)) })) }
+      ? { periodId: c.id, items: data.removed.map(i => ({ id: i.id, name: i.name, area: i.area, ticked: staples.has(key(i.name)) })) }
       : null;
   },
   'still-have-done': async () => {

@@ -85,6 +85,12 @@ main_ingredients: the 2 ingredients that define the meal.
 Return JSON only, with each meal on its own line: {"meals": [{"name": "", "description": "", "main_ingredients": ["", ""], "items_used": [], "items_missing": []}]}.
 ```
 
+- **v4 (Phase 4 change C2, Dec 17, 2026):** v3 plus one line after `main_ingredients`, because "spaghetti" read as a meal on the List:
+
+```
+Name every ingredient the way a grocery store sells it, never by a dish name: "spaghetti pasta", not "spaghetti".
+```
+
 Since Dec 17, 2026, Generate sends this prompt with the model's thinking step turned off and the reply locked to the meal JSON shape (structured outputs). The prompt text is unchanged.
 
 ## Ingredients prompt
