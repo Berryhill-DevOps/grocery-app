@@ -2,7 +2,7 @@
 
 A personal iPhone web app: fridge and pantry photos, then meal ideas, then a shopping list to add to Walmart by hand. The design is in [docs/DESIGN.md](docs/DESIGN.md). The AI test results are in [docs/phase0-results.md](docs/phase0-results.md).
 
-## Status: Phase 4 (list and cooking)
+## Status: Phase 5 (trial, with look-and-feel changes)
 
 Everything is real and saved in Cloudflare D1. Photos, meal ideas and ingredient amounts come from Claude Haiku 5.5 through the Worker. The List shows amounts for your picked meals, "Have it" adds an item to your kitchen, and marking a meal cooked changes the saved kitchen (with Undo).
 
@@ -50,7 +50,7 @@ Each `secret put` asks you to paste the value. It isn't shown on screen or saved
 
 ## Update and redeploy (PowerShell)
 
-When an update adds database tables (Phases 3 and 4 do), run the schema line once before deploying:
+When an update adds database tables (Phases 3, 4 and Phase 5's C12 do), run the schema line once before deploying:
 
 ```
 cd $HOME\Desktop\grocery-app
@@ -90,6 +90,28 @@ npx wrangler dev
 ```
 
 Open http://localhost:8787. This uses a local copy of the database, not your real one, but real AI calls still cost money.
+
+## Phase 5 look-and-feel tests (on the iPhone)
+
+- [ ] Kitchen: the upload heading reads "UPLOAD PHOTO OF ITEMS ON HAND".
+- [ ] Each area has its own light color, its name centered with − beside it, and Clear All on the right. − hides that area's items and turns into +; Collapse All hides all three and becomes Expand All. Closing and reopening the app keeps what you collapsed.
+- [ ] Items have room between them; Remove is easy to hit on the right row.
+- [ ] Scan review: items the photo shows as low or unsure start unticked, with the hint "looks low" (orange) or "not sure" (yellow).
+- [ ] Each tab's name is centered on its photo banner and easy to read, and the open tab at the bottom sits on a light block of the same color.
+- [ ] Ideas: Breakfast, Lunch and Dinner are different colors; Generate shows gears that spin while it works.
+
+## Phase 5 pickup 1 fixes: C10 to C12 (on the iPhone)
+
+Run the schema line in "Update and redeploy" once before deploying: C12 adds a table.
+
+- [ ] C10: with meals already on Cook, Generate gives clearly different dishes (the same protein is fine). Kitchen items those meals use are still in the Kitchen afterwards.
+- [ ] C11: Ideas has one diet dropdown next to the hint; switching it never generates and keeps each diet's last ideas. Settings uses the same teal dropdown for the default diet.
+- [ ] C12 Kitchen: no enough, low or unsure tags. Items you had as "unsure" are now plain on-hand items; items you had as "low" are gone.
+- [ ] C12 amount: tap an item, enter 12 with "count", Save: it shows "12" beside the name. Tap again: Cancel changes nothing, Clear removes it. 0 or a blank number is refused. Switching tabs closes an open amount editor. List amounts use the same grey pill.
+- [ ] C12 scan: confirm a photo of something already in the Kitchen with a typed amount; the amount stays.
+- [ ] C12 List: an item in the Kitchen used by 2 or more meals, with no amount, is To buy with "check", Have it and Buy it. Buy it removes "check" and keeps it To buy, even after closing the app.
+- [ ] C12 List: type an amount that covers what the meals need (for example 12 eggs for 8): the item moves to Items on Hand. Type less than needed: it is To buy with the total needed, no "check", and never "have 6 need 2".
+- [ ] C12 List: an item used by only 1 meal, with no amount, is on hand.
 
 ## Phase 4 tests (on the iPhone)
 

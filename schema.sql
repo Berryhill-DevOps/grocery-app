@@ -1,6 +1,7 @@
 -- Grocery app database (Cloudflare D1, which is SQLite).
 -- Phase 2: kitchen inventory. Phase 3: settings, dislikes, meals, Current Period.
 -- Phase 4: meal ingredients, saved List taps, what cooking removed.
+-- Phase 5: optional typed amounts on Kitchen items.
 --
 -- Apply it once to the real database:
 --   npx wrangler d1 execute grocery-app --remote --file=./schema.sql
@@ -18,6 +19,16 @@ CREATE TABLE IF NOT EXISTS inventory (
 -- One row per item name per area ("Milk" and "milk" count as the same name).
 CREATE UNIQUE INDEX IF NOT EXISTS inventory_name_area
   ON inventory (name COLLATE NOCASE, area);
+
+-- Phase 5 C12: an optional amount you type on a Kitchen item ("2 lb",
+-- "12" eggs). Kept in its own table so this file stays safe to run again
+-- (SQLite can't add a column only when it is missing). A photo never sets one.
+-- The Worker deletes these rows together with their inventory row.
+CREATE TABLE IF NOT EXISTS inventory_qty (
+  inventory_id INTEGER PRIMARY KEY REFERENCES inventory(id),
+  quantity     REAL NOT NULL CHECK (quantity > 0 AND quantity <= 1000),
+  unit         TEXT NOT NULL CHECK (unit IN ('', 'lb', 'oz', 'cup', 'tbsp', 'tsp', 'clove', 'can', 'slice', 'bunch', 'head', 'package', 'pinch'))
+);
 
 -- ---------------------------------------------------------------------------
 -- Phase 3: settings, dislikes, meal ideas and the Current Period.
