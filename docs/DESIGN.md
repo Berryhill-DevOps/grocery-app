@@ -188,7 +188,7 @@ The estimate assumes 8 planning sessions a month, each 30,000 tokens in and 5,00
 
 Raised by John on Dec 17, 2026. Not built until he asks.
 
-- **Item library.** One entry per item regardless of capitalization ("ketchup" = "Ketchup"), built up over time from what I buy.
+- **Item library.** One entry per item regardless of capitalization ("ketchup" = "Ketchup"), built up over time from what I buy. Includes managing items in the app: rename or fix a name like "spaghetti" (Phase 4 change C2; John chose to wait for the library, Dec 18, 2026).
 - **Variants and brands.** More columns or tables for variants ("sugar free ketchup", "regular ketchup") and, later, brands.
 - **Favorites.** Mark library items I like, and let Generate favor them. This changes the meal prompt, so it needs a prompt version and a test.
 - **New-item check.** When adding an item the library doesn't know, ask "Are you sure you want to add [item]?"
