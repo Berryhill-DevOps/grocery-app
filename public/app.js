@@ -205,8 +205,8 @@ function amountEditor(i) {
   return `<div class="amount-edit"><div class="row">
       <input type="number" id="amt-qty" inputmode="decimal" min="0" step="any" placeholder="How much" value="${a.quantity}" aria-label="Amount of ${esc(i.name)}">
       <select id="amt-unit" aria-label="Unit">${units}</select></div>
-    <div class="buttons"><button class="small" data-action="amount-cancel">Cancel</button>
-      ${i.quantity != null ? '<button class="small" data-action="amount-clear">Clear</button>' : ''}
+    <div class="buttons"><button data-action="amount-cancel">Cancel</button>
+      ${i.quantity != null ? '<button data-action="amount-clear">Clear</button>' : ''}
       ${saveButton('amount-save', 'Save')}</div></div>`;
 }
 
@@ -492,7 +492,7 @@ const screens = {
     let html = `<div class="seg">${MEAL_TYPES.map(t =>
       `<button data-action="meal-type" data-type="${t}" aria-pressed="${state.mealType === t}">${t}</button>`).join('')}</div>`;
     // C11: the diet is one dropdown beside the hint, not a second row of buttons.
-    html += `<div class="row"><select id="diet-select" aria-label="Diet">${DIETS.map(d =>
+    html += `<div class="row"><select id="diet-select" class="diet-select" aria-label="Diet">${DIETS.map(d =>
         `<option value="${d}" ${state.diet === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
       <input type="text" class="grow" id="hint" placeholder="Optional hint, e.g. soups, quick" value="${esc(state.hint)}"></div>
       <p><button class="generate${state.generating ? ' spinning' : ''}" data-action="generate" ${wait || state.generating ? 'disabled' : ''}>${GEARS}<span>${state.generating ? 'Generating…' : 'Generate New Ideas'}</span></button></p>
@@ -526,7 +526,7 @@ const screens = {
       const open = state.haveFor === k && !shown.has(k);
       shown.add(k);
       let row = `<div class="card"><div class="row"><div class="grow">${esc(l.name)}
-          ${l.amount ? `<strong>${esc(l.amount)}</strong>` : ''}
+          ${l.amount ? `<span class="amt amt-qty">${esc(l.amount)}</span>` : ''}
           ${l.check ? '<span class="amt amt-low check">check</span>' : ''}
           <div class="muted">for ${l.meals.map(esc).join(', ')}</div></div>${button}</div>`;
       if (open) {
@@ -567,8 +567,8 @@ const screens = {
 
   settings() {
     const s = state.settings;
-    let html = `<h2>Default diet</h2><div class="seg">${DIETS.map(d =>
-        `<button data-action="diet" data-diet="${d}" aria-pressed="${s.diet === d}">${d}</button>`).join('')}</div>
+    let html = `<h2>Default diet</h2><select id="default-diet" class="diet-select" aria-label="Default diet">${DIETS.map(d =>
+        `<option value="${d}" ${s.diet === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
       <h2>Dislikes</h2><div class="card">`;
     if (!state.dislikes.length) html += `<p class="muted">None yet.</p>`;
     for (const d of state.dislikes) {
@@ -1010,10 +1010,6 @@ const actions = {
   'period-carry': async () => {
     await startPeriod([...state.carryTicked]);
   },
-  diet: async el => {
-    const settings = await save(() => api.saveSettings({ diet: el.dataset.diet }));
-    if (settings) { state.settings = settings; state.diet = settings.diet; }
-  },
   'dislike-add': async () => {
     const name = state.dislikeText.trim();
     if (!name) return;
@@ -1142,6 +1138,13 @@ document.addEventListener('change', e => {
     scanPhotos(files.slice(0, MAX_PHOTOS), state.uploadArea);
   } else if (el.id === 'amt-unit' && state.amountFor) {
     state.amountFor.unit = el.value;
+  } else if (el.id === 'default-diet') {
+    // Settings default diet (same teal dropdown as Ideas). On a failed save the
+    // dropdown goes back to the saved value.
+    save(() => api.saveSettings({ diet: el.value })).then(settings => {
+      if (settings) { state.settings = settings; state.diet = settings.diet; }
+      render();
+    });
   } else if (el.id === 'diet-select') {
     state.diet = el.value;       // C11: same as the old diet buttons; never generates
     render();
@@ -1164,6 +1167,7 @@ document.addEventListener('change', e => {
 
 window.addEventListener('hashchange', () => {
   state.haveFor = null;
+  state.amountFor = null;        // like "Have it": an open amount editor closes on tab change
   if (currentScreen() === 'list') {
     state.buildFailed.clear();     // try failed amounts again
     ensureIngredients();

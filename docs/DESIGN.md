@@ -62,7 +62,7 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 | Ideas | Meal type (Breakfast, Lunch, Dinner, each its own color), diet dropdown (its own color) beside the hint, Generate New Ideas (with gears), pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients on a full screen |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy. A "check" line shows both Have it and Buy it; Buy it removes the check until a new Period |
 | Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients screen as Ideas |
-| Settings (☰ menu) | Default diet, dislikes, default servings |
+| Settings (☰ menu) | Default diet (the same dropdown as Ideas), dislikes, default servings |
 
 **Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks on a full screen which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
 
