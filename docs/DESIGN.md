@@ -58,8 +58,8 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 
 | Screen | What it does |
 | --- | --- |
-| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), a Clear All button per area (asks to confirm), manual add with a location choice (skipped with no message if that name is already in any area), then Upload Photo. The confirm step is its own full screen that only Cancel or Confirm leaves |
-| Ideas | Meal type (Breakfast, Lunch, Dinner), diet filter, hint, Generate New Ideas, pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients |
+| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z). Each area has its own light color, a centered name with +/− to show or hide its items (remembered on the phone), and a Clear All button on the right (asks to confirm); Collapse All sits at the top. Amounts are colored: enough green, low orange, unsure yellow. Then manual add with a location choice (skipped with no message if that name is already in any area), then "Upload photo of items on hand". The confirm step is its own full screen that only Cancel or Confirm leaves |
+| Ideas | Meal type (Breakfast, Lunch, Dinner, each its own color), diet filter (one shared color), hint, Generate New Ideas (with gears), pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy |
 | Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients window as Ideas |
 | Settings (☰ menu) | Default diet, dislikes, default servings |
@@ -186,7 +186,9 @@ The estimate assumes 8 planning sessions a month, each 30,000 tokens in and 5,00
 
 Raised by John on Dec 17, 2026. Not built until he asks.
 
-- **Item library.** One entry per item regardless of capitalization ("ketchup" = "Ketchup"), built up over time from what I buy. Includes managing items in the app: rename or fix a name like "spaghetti" (Phase 4 change C2; John chose to wait for the library, Dec 18, 2026).
+- **Food photos for meals (Phase 5 C9, Dec 18, 2026).** A photo on each meal card, found by name in a free stock-photo API and saved per meal, never AI-generated. Pexels has paused new API keys; Unsplash is the fallback (50 searches an hour until approved, photographer credit on each photo).
+
+- **Item library.** One entry per item regardless of capitalization ("ketchup" = "Ketchup"), built up over time from what I buy. Lets the Kitchen sort items by kind: meats, dairy, breads, spices, oils (Phase 5 C3). Includes managing items in the app: rename or fix a name like "spaghetti" (Phase 4 change C2; John chose to wait for the library, Dec 18, 2026).
 - **Variants and brands.** More columns or tables for variants ("sugar free ketchup", "regular ketchup") and, later, brands.
 - **Favorites.** Mark library items I like, and let Generate favor them. This changes the meal prompt, so it needs a prompt version and a test.
 - **New-item check.** When adding an item the library doesn't know, ask "Are you sure you want to add [item]?"
@@ -225,6 +227,13 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 4 | C6 | New Period skips the carry-over question when every meal is cooked |
 | 4 | C7 | "Still have any of these?" comes before cooking; Cancel changes nothing |
 | — | Dec 18 review | Doc brought in line with the Phase 4 code; no code changed |
+| 5 | C1 | Kitchen upload heading reads "Upload photo of items on hand" |
+| 5 | C2 | Kitchen areas: light color each, centered name with +/− collapse, Collapse All, Clear All on the right |
+| 5 | C4 | Each tab has a banner with its name centered (page color until photos are added) |
+| 5 | C5 | Bottom bar: the open tab sits on a light block of its page's color |
+| 5 | C6 | More space between Kitchen items so Remove isn't mis-tapped |
+| 5 | C7 | Amount colors: enough green, low orange, unsure yellow |
+| 5 | C8 | Ideas: a color per meal type, one color for diets, gears on Generate |
 | 4 | Review | Pop-ups made consistent: Cancel plus a named button, no tap-outside close, "Saving…" while saving, one "Start a new Period" label. Meal details, "Still have" and the carry-over list are full screens like the scan review, so long lists never scroll inside a pop-up; all full screens return you to where you were |
 
 ## Open decisions

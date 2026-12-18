@@ -2,7 +2,7 @@
 
 A personal iPhone web app: fridge and pantry photos, then meal ideas, then a shopping list to add to Walmart by hand. The design is in [docs/DESIGN.md](docs/DESIGN.md). The AI test results are in [docs/phase0-results.md](docs/phase0-results.md).
 
-## Status: Phase 4 (list and cooking)
+## Status: Phase 5 (trial, with look-and-feel changes)
 
 Everything is real and saved in Cloudflare D1. Photos, meal ideas and ingredient amounts come from Claude Haiku 5.5 through the Worker. The List shows amounts for your picked meals, "Have it" adds an item to your kitchen, and marking a meal cooked changes the saved kitchen (with Undo).
 
@@ -90,6 +90,15 @@ npx wrangler dev
 ```
 
 Open http://localhost:8787. This uses a local copy of the database, not your real one, but real AI calls still cost money.
+
+## Phase 5 look-and-feel tests (on the iPhone)
+
+- [ ] Kitchen: the upload heading reads "UPLOAD PHOTO OF ITEMS ON HAND".
+- [ ] Each area has its own light color, its name centered with − beside it, and Clear All on the right. − hides that area's items and turns into +; Collapse All hides all three and becomes Expand All. Closing and reopening the app keeps what you collapsed.
+- [ ] Items have room between them; Remove is easy to hit on the right row.
+- [ ] Amounts: enough green, low orange, unsure yellow (also in the scan review).
+- [ ] Each tab's name is centered on a colored banner, and the open tab at the bottom sits on a light block of the same color.
+- [ ] Ideas: Breakfast, Lunch and Dinner are different colors; the three diets share another color; Generate shows gears that spin while it works.
 
 ## Phase 4 tests (on the iPhone)
 

@@ -154,6 +154,7 @@ const state = {
   clearArea: null,          // area whose "Clear All" is waiting to be confirmed
   periodStep: null,         // null | 'confirm' | 'carry'
   carryTicked: new Set(),   // period meal ids ticked to carry over (kept here so a redraw keeps them)
+  collapsed: loadCollapsed(),   // Kitchen areas hidden with "−" (C2), remembered on this phone
   settings: { diet: 'Keto', servings: 2 },
 };
 
@@ -162,6 +163,30 @@ const state = {
 // ---------------------------------------------------------------------------
 
 const $ = sel => document.querySelector(sel);
+
+// Which Kitchen areas are collapsed is remembered on this phone only (not
+// saved to the database): it is a display choice, not kitchen data.
+const COLLAPSED_KEY = 'grocery-collapsed';
+function loadCollapsed() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]');
+    return new Set(Array.isArray(saved) ? saved.filter(a => AREAS.includes(a)) : []);
+  } catch {
+    return new Set();      // a damaged value just means everything shows
+  }
+}
+function saveCollapsed() {
+  localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...state.collapsed]));
+}
+
+// C7: enough / low / unsure as a colored tag.
+function amountTag(amount) {
+  const kind = ['enough', 'low', 'unsure'].includes(amount) ? amount : 'unsure';
+  return `<span class="amt amt-${kind}">${esc(amount)}</span>`;
+}
+
+// C8: two gears drawn in code, so the Generate button needs no image file.
+const GEARS = `<svg viewBox="0 0 26 22" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M9.0 2.7 L10.7 0.7 L12.3 1.1 L12.5 3.8 L13.5 4.5 L16.1 4.3 L16.9 5.7 L15.2 7.8 L15.3 9.0 L17.3 10.7 L16.9 12.3 L14.2 12.5 L13.5 13.5 L13.7 16.1 L12.3 16.9 L10.2 15.2 L9.0 15.3 L7.3 17.3 L5.7 16.9 L5.5 14.2 L4.5 13.5 L1.9 13.7 L1.1 12.3 L2.8 10.2 L2.7 9.0 L0.7 7.3 L1.1 5.7 L3.8 5.5 L4.5 4.5 L4.3 1.9 L5.7 1.1 L7.8 2.8Z M11.6 9.0 A2.6 2.6 0 1 0 6.4 9.0 A2.6 2.6 0 1 0 11.6 9.0Z M19.0 12.1 L20.4 10.7 L21.8 11.2 L21.8 13.2 L22.4 14.1 L24.3 14.6 L24.5 16.0 L22.8 17.0 L22.4 17.9 L22.9 19.9 L21.8 20.8 L20.0 19.8 L19.0 19.9 L17.6 21.3 L16.2 20.8 L16.2 18.8 L15.6 18.0 L13.7 17.4 L13.5 16.0 L15.2 15.0 L15.6 14.0 L15.1 12.1 L16.2 11.2 L18.0 12.2Z M20.6 16.0 A1.6 1.6 0 1 0 17.4 16.0 A1.6 1.6 0 1 0 20.6 16.0Z"/></svg>`;
 const key = name => name.trim().toLowerCase();
 const ideasKey = () => `${state.diet}|${state.mealType}`;
 
@@ -346,33 +371,44 @@ const screens = {
     let html = '';
 
     // On Hand, grouped by location, then by source, A to Z inside each group.
-    html += `<h2>On hand</h2><div class="card">`;
+    // C2: each area has its own light color and can be collapsed with +/−.
+    const ready = !state.loading && !state.loadError;
+    const allCollapsed = AREAS.every(a => state.collapsed.has(a));
+    html += `<div class="onhand-head"><h2>On hand</h2>
+      ${ready ? `<button class="small" data-action="collapse-all">${allCollapsed ? 'Expand All' : 'Collapse All'}</button>` : ''}</div><div class="card">`;
     if (state.loading) html += `<p class="muted">Loading…</p>`;
     if (state.loadError) {
       html += `<p class="muted">${esc(state.loadError)}</p>
         <p><button class="small" data-action="retry-load">Try again</button></p>`;
     }
-    for (const area of (state.loading || state.loadError) ? [] : AREAS) {
+    for (const area of ready ? AREAS : []) {
       const inArea = state.inventory.filter(i => i.area === area);
-      html += `<div class="row"><strong class="grow">${AREA_LABEL[area]}</strong>
-        ${inArea.length ? `<button class="small" data-action="clear-area" data-area="${area}">Clear All</button>` : ''}</div>`;
-      if (!inArea.length) html += `<p class="muted">Nothing confirmed yet.</p>`;
-      for (const source of ['photo', 'manual']) {
-        const items = inArea.filter(i => i.source === source).sort((a, b) => a.name.localeCompare(b.name));
-        if (!items.length) continue;
-        html += `<p class="muted">${source === 'photo' ? 'Photo' : 'Manual'}</p>`;
-        for (const i of items) {
-          html += `<div class="row"><span class="grow">${esc(i.name)} <span class="muted">· ${i.amount}</span></span>
-            <button class="small" data-action="inv-remove" data-id="${i.id}">Remove</button></div>`;
+      const open = !state.collapsed.has(area);
+      html += `<section class="area area-${area}"><div class="area-head">
+        <button class="toggle" data-action="toggle-area" data-area="${area}" aria-expanded="${open}">${AREA_LABEL[area]}<span class="pm">${open ? '−' : '+'}</span></button>
+        ${inArea.length ? `<button class="small clear" data-action="clear-area" data-area="${area}">Clear All</button>` : ''}</div>`;
+      if (open) {
+        if (!inArea.length) html += `<p class="muted">Nothing confirmed yet.</p>`;
+        for (const source of ['photo', 'manual']) {
+          const items = inArea.filter(i => i.source === source).sort((a, b) => a.name.localeCompare(b.name));
+          if (!items.length) continue;
+          html += `<p class="muted">${source === 'photo' ? 'Photo' : 'Manual'}</p>`;
+          for (const i of items) {
+            // C6: each item is its own spaced row with a line between, so
+            // Remove buttons aren't stacked tight enough to hit the wrong one.
+            html += `<div class="row item"><span class="grow">${esc(i.name)} ${amountTag(i.amount)}</span>
+              <button class="small" data-action="inv-remove" data-id="${i.id}">Remove</button></div>`;
+          }
         }
       }
+      html += `</section>`;
     }
     html += `<div class="row"><input type="text" class="grow" id="inv-add" placeholder="Add an item by hand" value="${esc(state.manualText)}">
       <button class="small" data-action="inv-add">Add</button></div>
       <div id="manual-areas" style="display:${state.manualOpen ? 'block' : 'none'}">${areaButtons('manual-area', state.manualArea)}</div>`;
     html += `</div>`;
 
-    html += `<h2>Upload photo</h2><div class="card">
+    html += `<h2>Upload photo of items on hand</h2><div class="card">
       ${areaButtons('upload-area', state.uploadArea)}
       <input type="file" accept="image/*" id="photo" multiple ${state.scanning ? 'disabled' : ''}>
       <p class="muted">${state.scanning ? 'Reading photo(s)…' : `Take or choose up to ${MAX_PHOTOS} photos.`}</p></div>`;
@@ -388,7 +424,7 @@ const screens = {
     html += `<div class="seg">${DIETS.map(d =>
       `<button data-action="idea-diet" data-diet="${d}" aria-pressed="${state.diet === d}">${d}</button>`).join('')}</div>`;
     html += `<input type="text" id="hint" placeholder="Optional hint, e.g. soups, quick" value="${esc(state.hint)}">
-      <p><button class="primary" data-action="generate" ${wait || state.generating ? 'disabled' : ''}>${state.generating ? 'Generating…' : 'Generate New Ideas'}</button></p>
+      <p><button class="generate${state.generating ? ' spinning' : ''}" data-action="generate" ${wait || state.generating ? 'disabled' : ''}>${GEARS}<span>${state.generating ? 'Generating…' : 'Generate New Ideas'}</span></button></p>
       <p class="muted" id="cooldown">${wait ? `Available again in ${wait}s` : ''}</p>`;
 
     if (!ideas.length) {
@@ -483,7 +519,7 @@ function scanReview() {
   s.items.forEach((item, i) => {
     html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
       <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
-      <span class="muted">${item.amount}</span></div>`;
+      ${amountTag(item.amount)}</div>`;
   });
   if (s.could_not_identify.length) {
     html += `<p class="muted"><strong>Could not identify:</strong> ${s.could_not_identify.map(esc).join('; ')}</p>`;
@@ -725,6 +761,16 @@ const actions = {
       toast('Items confirmed');
     }
   },
+  'toggle-area': el => {
+    const area = el.dataset.area;
+    if (state.collapsed.has(area)) state.collapsed.delete(area); else state.collapsed.add(area);
+    saveCollapsed();
+  },
+  'collapse-all': () => {
+    const allCollapsed = AREAS.every(a => state.collapsed.has(a));
+    state.collapsed = allCollapsed ? new Set() : new Set(AREAS);
+    saveCollapsed();
+  },
   'clear-area': el => { state.clearArea = el.dataset.area; },
   'clear-cancel': () => { state.clearArea = null; },
   'clear-yes': async () => {
@@ -896,6 +942,7 @@ function render() {
   if (state.needPasscode) {
     // Asked once per phone; the app remembers it after that.
     $('#title').textContent = 'Passcode';
+    document.body.dataset.theme = 'settings';
     $('#screen').innerHTML = `<h2>Enter passcode</h2><div class="card">
       <input type="password" id="passcode" class="grow" autocomplete="current-password" placeholder="Passcode">
       ${state.passcodeError ? '<p class="muted">Wrong passcode. Try again.</p>' : ''}
@@ -910,6 +957,7 @@ function render() {
   document.body.classList.toggle('reviewing', Boolean(full));
   const name = currentScreen();
   $('#title').textContent = state.scan ? 'Kitchen' : name[0].toUpperCase() + name.slice(1);
+  document.body.dataset.theme = state.scan ? 'kitchen' : name;   // banner and colors (C4, C5)
   if (full) {
     const opening = state.returnScroll === null;
     if (opening) state.returnScroll = window.scrollY;
