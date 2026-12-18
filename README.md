@@ -97,7 +97,7 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Each area has its own light color, its name centered with − beside it, and Clear All on the right. − hides that area's items and turns into +; Collapse All hides all three and becomes Expand All. Closing and reopening the app keeps what you collapsed.
 - [ ] Items have room between them; Remove is easy to hit on the right row.
 - [ ] Amounts: enough green, low orange, unsure yellow (also in the scan review).
-- [ ] Each tab's name is centered on a colored banner, and the open tab at the bottom sits on a light block of the same color.
+- [ ] Each tab's name is centered on its photo banner and easy to read, and the open tab at the bottom sits on a light block of the same color.
 - [ ] Ideas: Breakfast, Lunch and Dinner are different colors; the three diets share another color; Generate shows gears that spin while it works.
 
 ## Phase 4 tests (on the iPhone)

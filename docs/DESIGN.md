@@ -229,7 +229,7 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | — | Dec 18 review | Doc brought in line with the Phase 4 code; no code changed |
 | 5 | C1 | Kitchen upload heading reads "Upload photo of items on hand" |
 | 5 | C2 | Kitchen areas: light color each, centered name with +/− collapse, Collapse All, Clear All on the right |
-| 5 | C4 | Each tab has a banner with its name centered (page color until photos are added) |
+| 5 | C4 | Each tab has a photo banner (your photos, in `public/img`) with its name centered |
 | 5 | C5 | Bottom bar: the open tab sits on a light block of its page's color |
 | 5 | C6 | More space between Kitchen items so Remove isn't mis-tapped |
 | 5 | C7 | Amount colors: enough green, low orange, unsure yellow |
