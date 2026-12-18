@@ -59,9 +59,9 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 | Screen | What it does |
 | --- | --- |
 | Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z). Each area has its own light color, a centered name with +/− to show or hide its items (remembered on the phone), and a Clear All button on the right (asks to confirm); Collapse All sits at the top. Amounts are colored: enough green, low orange, unsure yellow. Then manual add with a location choice (skipped with no message if that name is already in any area), then "Upload photo of items on hand". The confirm step is its own full screen that only Cancel or Confirm leaves |
-| Ideas | Meal type (Breakfast, Lunch, Dinner, each its own color), diet filter (one shared color), hint, Generate New Ideas (with gears), pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients |
+| Ideas | Meal type (Breakfast, Lunch, Dinner, each its own color), diet filter (one shared color), hint, Generate New Ideas (with gears), pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients on a full screen |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy |
-| Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients window as Ideas |
+| Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients screen as Ideas |
 | Settings (☰ menu) | Default diet, dislikes, default servings |
 
 **Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks on a full screen which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
@@ -154,7 +154,7 @@ Test the riskiest part, reading my photos, before building any screens.
 | 2. Kitchen scan | Backend, passcode, database, photo scan. Ideas, List and Cook stay on fake data, and marking a meal cooked doesn't change the saved kitchen yet | Confirmed items survive closing the app |
 | 3. Meals | Settings (diet, dislikes list, servings), meal options with meal prompt v3 (v4 since Phase 4), new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown. Marking cooked saves the mark but doesn't change the saved kitchen yet | Options respect diet and dislikes |
 | 4. List and cooked | Amounts per picked meal (one AI call, saved), merged and rounded on the List, saved "Have it" (adds to the kitchen) and "Buy it", copy as `name (amount)`, mark cooked changes the kitchen with Undo | One real pickup planned end to end |
-| 5. Trial | Use it for 2 pickups | I decide whether it is worth paying for |
+| 5. Trial | Use it for 2 pickups. Look-and-feel changes from the trial are built here too (Phase 5 C1, C2, C4 to C8 in the Change log); bigger ideas go to Ideas for later | I decide whether it is worth paying for |
 
 **Tests that matter**
 
@@ -226,6 +226,7 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 4 | C5 | Clear All per Kitchen area, with a confirm step and a log of names |
 | 4 | C6 | New Period skips the carry-over question when every meal is cooked |
 | 4 | C7 | "Still have any of these?" comes before cooking; Cancel changes nothing |
+| 4 | Review | Pop-ups made consistent: Cancel plus a named button, no tap-outside close, "Saving…" while saving, one "Start a new Period" label. Meal details, "Still have" and the carry-over list are full screens like the scan review, so long lists never scroll inside a pop-up; all full screens return you to where you were |
 | — | Dec 18 review | Doc brought in line with the Phase 4 code; no code changed |
 | 5 | C1 | Kitchen upload heading reads "Upload photo of items on hand" |
 | 5 | C2 | Kitchen areas: light color each, centered name with +/− collapse, Collapse All, Clear All on the right |
@@ -234,7 +235,7 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 5 | C6 | More space between Kitchen items so Remove isn't mis-tapped |
 | 5 | C7 | Amount colors: enough green, low orange, unsure yellow |
 | 5 | C8 | Ideas: a color per meal type, one color for diets, gears on Generate |
-| 4 | Review | Pop-ups made consistent: Cancel plus a named button, no tap-outside close, "Saving…" while saving, one "Start a new Period" label. Meal details, "Still have" and the carry-over list are full screens like the scan review, so long lists never scroll inside a pop-up; all full screens return you to where you were |
+| 5 | Review | Fridge, Freezer and Pantry choice buttons (upload, manual add, Have it) use their area's color; "check" on the List is an orange pill like low and unsure; dislikes spaced like Kitchen items |
 
 ## Open decisions
 
