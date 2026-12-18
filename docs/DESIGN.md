@@ -47,26 +47,24 @@ These are my requirements. Proposed design rules appear in later sections.
 One planning session runs from photos to a copied Walmart list. Counts and defaults marked here are proposals.
 
 1. **Open and update photos.** Pick an area (Fridge, Freezer or Pantry), then take or choose up to 5 photos of it at once. Skipping is allowed. Each photo is read separately and the results are combined into one review pop-up: an item seen in two photos shows once, and if the photos disagree on the amount, the less certain one wins (unsure, then low, then enough). Photos that can't be read are dropped with the note "Unable to read photo(s). Unread photos were disregarded." Cancel discards the scan and saves nothing.
-2. **Confirm what was found.** The review opens on its own as a full screen; the bottom bar hides until Cancel or Confirm. AI lists the items, and Check All checks every box. I deselect mistakes and add anything missed. Unsure items start deselected.
-3. **Get meal options.** Pick Breakfast, Lunch or Dinner. 6 complete-meal ideas (the AI is asked for 2 spare, in case some are dropped by the checks below) for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing. Ideas are sorted: fewest missing first, then fewest total ingredients, then A to Z. Descriptions are kept in full (up to 1000 characters).
-4. **Change up the options.** "Generate New Ideas" replaces all 6 ideas with new ones. A picked meal shows "Picked ✓" until the next Generate, and stays on Cook. If any card being replaced was picked, a successful Generate shows "Picked ideas added to Period!" There is no limit on picks. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 30 seconds with a countdown, and the Worker enforces the same limit. Each Generate tells the AI not to repeat the last 60 ideas for that diet and meal type, and the code drops any repeat. The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
+2. **Confirm what was found.** The review opens on its own as a full screen; the bottom bar hides until Cancel or Confirm. AI lists the items, and Check All checks every box. I deselect mistakes, correct a name if needed, and add anything missed. Unsure items start deselected.
+3. **Get meal options.** Pick Breakfast, Lunch or Dinner. 6 complete-meal ideas (the AI is asked for 2 spare, in case some are dropped by the checks below) for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing. Ideas are sorted: fewest missing first, then fewest total ingredients, then A to Z. Descriptions are kept in full (up to 1000 characters). If the checks drop more than the 2 spares, fewer than 6 ideas show; the app does not ask the AI again.
+4. **Change up the options.** "Generate New Ideas" replaces all 6 ideas with new ones. A picked meal shows "Picked ✓" until the next Generate, and stays on Cook. Tapping "Picked ✓" again removes the meal from the Period. If any card being replaced was picked, a successful Generate shows "Picked ideas added to Period!" There is no limit on picks. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 30 seconds with a countdown, and the Worker enforces the same limit. The wait starts when the AI is called, so a failed Generate also waits 30 seconds. Each Generate tells the AI not to repeat the last 60 ideas for that diet and meal type, and the code drops any repeat. The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
 5. **Pick meals and set servings** for each one. Servings can also be changed on Cook.
 6. **Review the shopping list.** Items the app thinks I have are moved to a separate, visible "Items on Hand" list, never dropped silently. "Buy it" moves one back. More photos can be added to narrow it further.
 7. **Trim by hand.** Tap "Have it" on a spice or anything else and choose where it lives (Fridge, Freezer or Pantry); it goes into the kitchen. "Buy it" puts an on-hand item back on the list.
 8. **Copy the list** and add the items in the Walmart app. In v1.0, Copy copies the buy list exactly as shown.
-9. **Later, mark meals cooked.** Their ingredients come off the on-hand list. An optional "Still have any of these?" lets me add some back.
+9. **Later, mark meals cooked.** A "Still have any of these?" pop-up comes first; then the unticked items come off the kitchen (on-hand rule 4).
 
 | Screen | What it does |
 | --- | --- |
-| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), a Clear All button per area (asks to confirm), manual add with a location choice, then Upload Photo. The confirm step is its own full screen that only Cancel or Confirm leaves |
+| Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z), a Clear All button per area (asks to confirm), manual add with a location choice (skipped with no message if that name is already in any area), then Upload Photo. The confirm step is its own full screen that only Cancel or Confirm leaves |
 | Ideas | Meal type (Breakfast, Lunch, Dinner), diet filter, hint, Generate New Ideas, pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy |
 | Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients window as Ideas |
 | Settings (☰ menu) | Default diet, dislikes, default servings |
 
 **Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
-
-**Fresh ingredients (proposed):** flag perishable items on the list. When planning 2 weeks, suggest cooking those meals first, or split the list so week 2 fresh items go on a later pickup.
 
 ## Architecture, AI use and data
 
@@ -85,9 +83,9 @@ The iPhone talks only to my own small backend, which holds the API key and calls
 
 | AI call | Input | Output (structured JSON) |
 | --- | --- | --- |
-| Scan photos | One photo per call, area (fridge, freezer or pantry) | Item name, amount (enough, low, unsure), confidence |
-| Suggest meals | Meal type, every item on hand (any amount), diet, dislikes, hint, recent meal names | Meal name, short description, 2 main ingredients, items used, items missing |
-| Build ingredients | One picked meal: name, description and the exact ingredient names Generate returned | For 1 serving: quantity and unit (from a fixed unit list) per ingredient, and a staple flag (spices, oils, condiments) |
+| Scan photos (prompt v3) | One photo per call, area (fridge, freezer or pantry) | Item name, amount (enough, low, unsure), confidence. JSON shape is asked for in the prompt and checked in code, not locked with structured outputs |
+| Suggest meals (prompt v4) | Meal type, every item on hand (any amount), diet, dislikes, hint, recent meal names | Meal name, short description, 2 main ingredients, items used, items missing. Ingredients are named the way a grocery store sells them ("spaghetti pasta", not "spaghetti") |
+| Build ingredients (prompt ingredients-v1) | One picked meal: name, description and the exact ingredient names Generate returned | For 1 serving: quantity and unit (from a fixed unit list) per ingredient, and a staple flag (spices, oils, condiments) |
 
 Plain code scales servings, merges duplicate ingredients, subtracts on-hand items, applies cooked meals and saves everything. Mismatched units stay as separate lines. Ingredients are generated only for chosen meals, once per meal, which saves tokens. Amounts always round up: counted items to whole numbers, cups and spoons to 1/4 or 1/3 steps, lb and oz to 2 decimals. The List shows recipe amounts, not store package sizes. Copy List writes one line per item as `name (amount)`, name first for Walmart's search.
 
@@ -95,13 +93,13 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 
 | Table | Key fields |
 | --- | --- |
-| `settings` | diet, dislikes, default servings |
+| `settings` | diet, default servings, and when Generate last called the AI (for the 30-second wait). Dislikes have their own table |
 | `inventory` | name, area (fridge, freezer, pantry), amount, source (photo or manual), confirmed time (UTC). One row per name per area |
 | `dislikes` | name (1 to 40 characters, unique in any capitalization) |
 | `meals` | every idea shown: name, description, meal type, diet, main ingredients, items used, items missing, prompt version |
 | `idea_sets` | the last ideas shown for each diet and meal type |
 | `period_meals` | the Current Period: meal, servings, status (chosen or cooked), carried over |
-| `meal_ingredients` | per meal, built once: 1-serving quantity, unit and staple flag for each ingredient |
+| `meal_ingredients` | per meal, built once: 1-serving quantity, unit and staple flag for each ingredient, prompt version |
 | `list_marks` | "Have it" and "Buy it" taps, cleared by a new Period |
 | `cooked_removed` | the kitchen rows a cooked meal removed, for Undo |
 
@@ -118,10 +116,10 @@ The app removes something from my shopping list only when there is good evidence
 1. An item counts as on hand only after I confirm it from a photo or add it myself.
 2. Only items marked "enough" are skipped. "Low" or "unsure" stays on the list with a "check" note.
 3. A new scan of one area adds to what is already on hand there. An item already listed in that area is not added again; it takes the newer scan's amount. Nothing is removed by a scan: items leave only through Remove or cooking. The kitchen keeps enough, low or unsure, never a number: a photo can't tell 2 lb from 3 lb (Phase 4 answer 1).
-4. Marking a meal cooked opens a "Still have any of these?" pop-up listing the kitchen items that match its ingredients (any area), each with its area, with spices and oils (staples) ticked. Done marks the meal cooked and removes the unticked items. Cancel changes nothing: the meal stays uncooked and the kitchen is untouched. If no kitchen items match, the meal is marked cooked with no pop-up.
+4. Marking a meal cooked opens a "Still have any of these?" pop-up listing the kitchen items whose names exactly match its ingredients (any capitalization, any area; "spaghetti" does not match "spaghetti pasta"), each with its area, with spices and oils (staples) ticked. Done marks the meal cooked and removes the unticked items. Cancel changes nothing: the meal stays uncooked and the kitchen is untouched. If no kitchen items match, the meal is marked cooked with no pop-up.
 5. Undo restores exactly the rows cooking removed (same area and amount) if I marked the wrong meal.
 6. Items bought at pickup count only after the next photo or manual add.
-7. "Have it" on the List adds the item to the kitchen as "enough" in the area I choose (Fridge is selected first). "Buy it" keeps an item on the buy list without changing the kitchen. Both taps last until a new Period.
+7. "Have it" on the List adds the item to the kitchen as "enough" in the area I choose (Fridge is selected first). Unlike manual add, it checks only that area: if the item is already there it becomes "enough"; if it is only in another area, a second row is added. "Buy it" keeps an item on the buy list without changing the kitchen. Both taps last until a new Period.
 
 **When things fail**
 
@@ -154,7 +152,7 @@ Test the riskiest part, reading my photos, before building any screens.
 | 0. Prove the AI | No code. Run real photos through the exact app model in the Claude Console Playground, then meals. Results in `docs/phase0-results.md` | Item lists and meal ideas are good enough to be useful |
 | 1. Shell | Five screens with fake data, on the iPhone | I can click through a whole session from my Home Screen |
 | 2. Kitchen scan | Backend, passcode, database, photo scan. Ideas, List and Cook stay on fake data, and marking a meal cooked doesn't change the saved kitchen yet | Confirmed items survive closing the app |
-| 3. Meals | Settings (diet, dislikes list, servings), meal options with meal prompt v3, new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown. Marking cooked saves the mark but doesn't change the saved kitchen yet | Options respect diet and dislikes |
+| 3. Meals | Settings (diet, dislikes list, servings), meal options with meal prompt v3 (v4 since Phase 4), new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown. Marking cooked saves the mark but doesn't change the saved kitchen yet | Options respect diet and dislikes |
 | 4. List and cooked | Amounts per picked meal (one AI call, saved), merged and rounded on the List, saved "Have it" (adds to the kitchen) and "Buy it", copy as `name (amount)`, mark cooked changes the kitchen with Undo | One real pickup planned end to end |
 | 5. Trial | Use it for 2 pickups | I decide whether it is worth paying for |
 
@@ -199,7 +197,34 @@ Raised by John on Dec 17, 2026 (Phase 4 planning). Not built until he asks.
 - **Ingredient swaps and conversions.** Easily replace an ingredient with one I use instead, such as garlic cloves with garlic powder (cloves to teaspoons). Not sure yet how it should look.
 - **Package sizes from past purchases.** Remember the bottle or package sizes I bought before, so a future list can suggest packages instead of recipe amounts. Possibly a Setting, to avoid clutter.
 - **Reconfirm "Have it" items.** Ask me to reconfirm manual "Have it" items after 30 days.
+- **Fresh ingredients.** Flag perishable items on the list. When planning 2 weeks, suggest cooking those meals first, or split the list so week 2 fresh items go on a later pickup. (From the original Dec 4 plan; never built.)
 - **Faster entry into the Walmart app.** Like Mealime: step through the list, search each item in Walmart, pick a product, and check it off. Checked Dec 17, 2026: Walmart has no open API for adding to a shopper's cart or list. Its Checkout API is for approved partners only, and the Affiliate API is read-only. A personal app could still open a Walmart search for each item, one tap at a time.
+
+## Change log
+
+Design changes made after the original plan. Change numbers (C1, C2…) restart in each phase, so always cite them with the phase, such as "Phase 4 C2". Details are in the commit messages.
+
+| Phase | Change | Design effect |
+| --- | --- | --- |
+| 2 | C1 | A scan adds to the area instead of replacing it (on-hand rule 3) |
+| 2 | C2 | Scan review is its own full screen, not a pop-up; bottom bar hidden while reviewing |
+| 2 | C3 | Check All button in the scan review |
+| 2 | C4 | Messages show above everything, so a failed Confirm is visible |
+| 3 | C1 | Ideas sorted: fewest missing, then fewest ingredients, then A to Z |
+| 3 | C2 | Meal descriptions kept in full (up to 1000 characters) |
+| 3 | C3 | Generate replaces all 6 ideas; servings stepper on Cook; no pick limit |
+| 3 | C4 | Tapping a meal on Cook opens its ingredients |
+| 3 | C5 | "Picked ideas added to Period!" after Generate replaces a picked card |
+| 3 | — | Generate runs with thinking off and structured outputs |
+| 3 | C7 | Generate wait cut from 1 minute to 30 seconds (no C6 recorded) |
+| 4 | C1 | "Have it" always starts on Fridge |
+| 4 | C2 | Meal prompt v4: grocery-store ingredient names. Item management waits for the item library |
+| 4 | C3 | Cooked message drops the spices sentence |
+| 4 | C4 | Each "Still have" line shows its area |
+| 4 | C5 | Clear All per Kitchen area, with a confirm step and a log of names |
+| 4 | C6 | New Period skips the carry-over question when every meal is cooked |
+| 4 | C7 | "Still have any of these?" comes before cooking; Cancel changes nothing |
+| — | Dec 18 review | Doc brought in line with the Phase 4 code; no code changed |
 
 ## Open decisions
 
