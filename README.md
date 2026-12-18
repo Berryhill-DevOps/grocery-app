@@ -2,16 +2,16 @@
 
 A personal iPhone web app: fridge and pantry photos, then meal ideas, then a shopping list to add to Walmart by hand. The design is in [docs/DESIGN.md](docs/DESIGN.md). The AI test results are in [docs/phase0-results.md](docs/phase0-results.md).
 
-## Status: Phase 3 (meals)
+## Status: Phase 4 (list and cooking)
 
-The Kitchen, Settings, Ideas and the Current Period are real and saved in Cloudflare D1. Photos and meal ideas come from Claude Haiku 5.5 through the Worker. The List is built from your picked meals. Quantities, and cooking that changes the saved kitchen, come in Phase 4.
+Everything is real and saved in Cloudflare D1. Photos, meal ideas and ingredient amounts come from Claude Haiku 5.5 through the Worker. The List shows amounts for your picked meals, "Have it" adds an item to your kitchen, and marking a meal cooked changes the saved kitchen (with Undo).
 
 | File | What it is |
 | --- | --- |
 | `public/index.html` | The page and its styles |
 | `public/app.js` | Screens, photo shrinking, and the `api` object that talks to the Worker |
 | `public/manifest.webmanifest`, `public/icon-180.png` | Home Screen name and icon |
-| `worker.js` | The backend: passcode check, `callModel()`, photo scan, inventory, settings, dislikes, meal ideas, Current Period |
+| `worker.js` | The backend: passcode check, `callModel()`, photo scan, inventory, settings, dislikes, meal ideas, ingredient amounts, List taps, Current Period and cooking |
 | `schema.sql` | The database tables. Safe to run again: it only adds what is missing |
 | `wrangler.jsonc` | Cloudflare config: static files, the Worker, the D1 database, logs |
 
@@ -50,7 +50,7 @@ Each `secret put` asks you to paste the value. It isn't shown on screen or saved
 
 ## Update and redeploy (PowerShell)
 
-When an update adds database tables (Phase 3 does), run the schema line once before deploying:
+When an update adds database tables (Phases 3 and 4 do), run the schema line once before deploying:
 
 ```
 cd $HOME\Desktop\grocery-app
@@ -71,7 +71,7 @@ On your iPhone, open the app from the Home Screen. To install it the first time,
 
 ## See what happened (logs)
 
-Cloudflare dashboard > Workers & Pages > grocery-app > Logs. Each scan, save, removal and refused request is one line, with the area, item counts and tokens used. The passcode, API key and photos are never logged.
+Cloudflare dashboard > Workers & Pages > grocery-app > Observability. The app's own lines show a blank Message; click one to see its fields. Each scan, save, removal, AI call and refused request is one line, with the area, item counts, tokens used and seconds taken. Search for `ingredients` to see amount calls, and `period_update` to see what cooking removed. The passcode, API key and photos are never logged.
 
 ## Run it on your PC (optional)
 
@@ -90,6 +90,21 @@ npx wrangler dev
 ```
 
 Open http://localhost:8787. This uses a local copy of the database, not your real one, but real AI calls still cost money.
+
+## Phase 4 tests (on the iPhone)
+
+- [ ] Pick 2 or 3 meals that share an ingredient. Open the List: each line shows an amount, and the shared ingredient is one line with the total.
+- [ ] Change a meal's servings from 2 to 4 on Cook: its amounts double on the List.
+- [ ] Amounts are rounded up: whole eggs and cloves, cups and spoons in 1/4 or 1/3 steps, lb to 2 decimals.
+- [ ] "Have it" asks Fridge, Freezer or Pantry (Fridge selected). Save moves it to Items on Hand and adds it to the Kitchen.
+- [ ] "Buy it" moves an on-hand item to the buy list. Both stay after closing the app.
+- [ ] Copy List: each line reads `name (amount)`. Paste into Notes to check.
+- [ ] Mark a meal cooked: a "Still have any of these?" full screen (bottom tabs hidden) lists its kitchen items with their areas, spices and oils already ticked. Cancel changes nothing. Done marks it cooked and removes only the unticked items.
+- [ ] Undo on that meal: the Kitchen is exactly as before.
+- [ ] Start a new Period: the "Have it" / "Buy it" taps are cleared.
+- [ ] Kitchen: Clear All on an area asks to confirm, then empties only that area.
+- [ ] New ideas name ingredients the way stores sell them ("spaghetti pasta", not "spaghetti").
+- [ ] Plan one real pickup end to end.
 
 ## Phase 3 tests (on the iPhone)
 
@@ -140,5 +155,5 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 30-second countdown.
 - [ ] Switching diet or meal type shows the last ideas for that pair, or blank, and never generates.
 - [ ] Cards show 2 main ingredients and the Missing count. Pick adds the meal. Tapping the card opens all ingredients and what's missing.
-- [ ] Cook: "Start a new Period" asks to confirm (No changes nothing), then lists only uncooked meals to carry over. Cancel on the second prompt also changes nothing.
+- [ ] Cook: "Start a new Period" asks to confirm (Cancel changes nothing), then lists only uncooked meals to carry over (skipped when every meal is cooked). Cancel on the second prompt also changes nothing.
 - [ ] Carried-over meals' ingredients show on the List with "check", even ones marked "enough".

@@ -1,7 +1,6 @@
-// Grocery app, Phase 3: Kitchen, Settings, Ideas and the Current Period are
-// real and saved in D1 through the Worker (worker.js). The List is built from
-// your picked meals. Marking a meal cooked doesn't change the saved kitchen
-// until Phase 4.
+// Grocery app, Phase 4: everything is saved in D1 through the Worker
+// (worker.js). The List is built from your picked meals with amounts, and
+// marking a meal cooked changes the saved kitchen.
 
 'use strict';
 
@@ -67,6 +66,9 @@ const api = {
   async removeItem(id) {
     return (await callWorker('DELETE', `/api/inventory/${id}`)).items;
   },
+  async clearArea(area) {
+    return (await callWorker('POST', '/api/inventory/clear', { area })).items;
+  },
   // One photo per request. Returns { items, could_not_identify } or { retake: true }.
   async scanPhoto(area, image) {
     return callWorker('POST', '/api/scan', { area, image, mediaType: 'image/jpeg' });
@@ -93,8 +95,20 @@ const api = {
   async unpick(periodId) {
     return (await callWorker('DELETE', `/api/period/${periodId}`)).period;
   },
+  // Returns { period, items, removed }: cooking changes the kitchen too.
+  // Marking cooked can send keep: [ids], the kitchen rows you still have.
   async updatePeriodMeal(periodId, changes) {
-    return (await callWorker('PATCH', `/api/period/${periodId}`, changes)).period;
+    return callWorker('PATCH', `/api/period/${periodId}`, changes);
+  },
+  // Amounts for 1 serving, built by the AI once per meal. Returns the meal.
+  async buildIngredients(mealId) {
+    return (await callWorker('POST', '/api/ingredients', { mealId })).meal;
+  },
+  async haveIt(name, area) {
+    return callWorker('POST', '/api/list/have', { name, area });   // { items, marks }
+  },
+  async buyIt(name) {
+    return (await callWorker('POST', '/api/list/buy', { name })).marks;
   },
   async newPeriod(carryIds) {
     return (await callWorker('POST', '/api/period/new', { carryIds })).period;
@@ -102,8 +116,7 @@ const api = {
 };
 
 // ---------------------------------------------------------------------------
-// App state. Loaded from D1 at start-up; the List and the "Have it" taps
-// stay in memory until Phase 4.
+// App state. Loaded from D1 at start-up.
 // ---------------------------------------------------------------------------
 
 const state = {
@@ -130,10 +143,17 @@ const state = {
   dislikes: [],             // [{ id, name }]
   dislikeText: '',
   detailId: null,           // meal open in the detail view
-  chosen: [],               // Current Period (saved): [{ id, meal, servings, status: 'chosen'|'cooked', carried, removed: [] }]
-  override: {},             // item name -> 'have' | 'buy' (taps on the List screen)
-  stillHave: null,          // index into chosen, while asking "Still have any of these?"
+  returnScroll: null,       // page position to go back to when a full screen closes
+  chosen: [],               // Current Period (saved): [{ id, meal, servings, status: 'chosen'|'cooked', carried }]
+  marks: {},                // item name (lower case) -> 'have' | 'buy' (List taps, saved)
+  haveFor: null,            // item name whose "Have it" location choice is open
+  haveArea: 'fridge',
+  building: new Set(),      // meal ids whose amounts are being fetched
+  buildFailed: new Set(),   // meal ids whose amounts failed this time; retried on the next List visit
+  stillHave: null,          // { periodId, items: [{ id, name, area, ticked }] } while the Mark cooked pop-up is open
+  clearArea: null,          // area whose "Clear All" is waiting to be confirmed
   periodStep: null,         // null | 'confirm' | 'carry'
+  carryTicked: new Set(),   // period meal ids ticked to carry over (kept here so a redraw keeps them)
   settings: { diet: 'Keto', servings: 2 },
 };
 
@@ -188,11 +208,71 @@ function servingsRow(c) {
     <button class="small" data-action="servings" data-id="${c.meal.id}" data-step="1" aria-label="More servings">+</button></div>`;
 }
 
-// The saved Current Period, keeping what cooking removed in this session
-// (that part is not saved until Phase 4).
 function setPeriod(period) {
-  const removed = new Map(state.chosen.map(c => [c.id, c.removed]));
-  state.chosen = period.map(p => ({ ...p, removed: removed.get(p.id) || [] }));
+  state.chosen = period;
+}
+
+function setMarks(marks) {
+  state.marks = Object.fromEntries(marks.map(m => [key(m.name), m.mark]));
+}
+
+// Fetch amounts for picked meals that don't have them yet. Runs in the
+// background: the screen never waits on it. A failure is shown on the List
+// and tried again the next time the List opens.
+function ensureIngredients() {
+  for (const c of state.chosen) {
+    const id = c.meal.id;
+    if (c.status !== 'chosen' || c.meal.ingredients || state.building.has(id) || state.buildFailed.has(id)) continue;
+    state.building.add(id);
+    api.buildIngredients(id)
+      .then(meal => {
+        for (const p of state.chosen) if (p.meal.id === id) p.meal.ingredients = meal.ingredients;
+      })
+      .catch(err => {
+        console.error('Amounts failed for meal', id, err);
+        state.buildFailed.add(id);
+      })
+      .finally(() => {
+        state.building.delete(id);
+        render();
+      });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Amounts: rounding and display (Phase 4 answers 2 and 6).
+//   - Counted things (eggs, cloves, cans) round up to whole numbers.
+//   - Cups and spoons round up to a friendly fraction (1/4, 1/3, 1/2, 2/3, 3/4).
+//   - lb and oz round up to 2 decimal places.
+// Always up, never down, so the list never comes up short.
+// ---------------------------------------------------------------------------
+
+const COUNT_UNITS = ['', 'clove', 'can', 'slice', 'bunch', 'head', 'package', 'pinch'];
+const SPOON_UNITS = ['cup', 'tbsp', 'tsp'];
+const PLURAL = { cup: 'cups', clove: 'cloves', can: 'cans', slice: 'slices', bunch: 'bunches', head: 'heads', package: 'packages', pinch: 'pinches' };
+const FRACTIONS = [[1 / 4, '1/4'], [1 / 3, '1/3'], [1 / 2, '1/2'], [2 / 3, '2/3'], [3 / 4, '3/4']];
+const TINY = 1e-9;   // allows for floating-point error, so 0.75 * 4 is exactly 3
+
+function roundAmount(quantity, unit) {
+  if (COUNT_UNITS.includes(unit)) return Math.ceil(quantity - TINY);
+  if (SPOON_UNITS.includes(unit)) {
+    return Math.min(Math.ceil(quantity * 4 - TINY) / 4, Math.ceil(quantity * 3 - TINY) / 3);
+  }
+  return Math.ceil(quantity * 100 - TINY) / 100;
+}
+
+function formatAmount(quantity, unit) {
+  const r = roundAmount(quantity, unit);
+  let number;
+  if (SPOON_UNITS.includes(unit)) {
+    const whole = Math.floor(r + TINY);
+    const fraction = FRACTIONS.find(([value]) => Math.abs(value - (r - whole)) < 0.01);
+    number = [whole || '', fraction ? fraction[1] : ''].filter(Boolean).join(' ') || String(whole);
+  } else {
+    number = String(Number(r.toFixed(2)));
+  }
+  const word = r > 1 && PLURAL[unit] ? PLURAL[unit] : unit;
+  return `${number} ${word}`.trim();
 }
 
 function chosenEntry(mealId) {
@@ -204,31 +284,52 @@ function cooldownLeft() {
 }
 
 // Build the shopping list from the Current Period's uncooked meals.
-// Rule (DESIGN.md + R11): an item goes to "Items on Hand" only when it is in
-// inventory as "enough", or when the user taps "Have it". Everything else is
+// Amounts: each meal's 1-serving amounts times its servings, added up across
+// meals by ingredient name and unit. Different units for the same name stay
+// as separate lines (no guessed conversions). An amount of 0 means "to taste"
+// or unknown and adds nothing.
+// On hand (DESIGN.md + R11): an item goes to "Items on Hand" only when it is
+// in the kitchen as "enough", or when you tap "Have it". Everything else is
 // bought. "Low" and "unsure" items, and every ingredient of a carried-over
-// meal, stay on the buy list with a "check" note.
+// meal, stay on the buy list with a "check" note. "Buy it" always wins.
 function buildList() {
-  const lines = new Map();
+  const byName = new Map();
+  const waiting = [];      // meals whose amounts are still loading
+  const failed = [];       // meals whose amounts couldn't be fetched
   for (const c of state.chosen.filter(c => c.status === 'chosen')) {
-    for (const name of [...c.meal.items_used, ...c.meal.items_missing]) {
-      const k = key(name);
-      if (!lines.has(k)) lines.set(k, { name, meals: [], carried: false });
-      const line = lines.get(k);
-      line.meals.push(c.meal.name);
-      if (c.carried) line.carried = true;
+    let ingredients = c.meal.ingredients;
+    if (!ingredients) {
+      (state.buildFailed.has(c.meal.id) ? failed : waiting).push(c.meal.name);
+      ingredients = [...c.meal.items_used, ...c.meal.items_missing].map(name => ({ name, quantity: 0, unit: '' }));
+    }
+    for (const ing of ingredients) {
+      const k = key(ing.name);
+      if (!byName.has(k)) byName.set(k, { name: ing.name, totals: new Map(), meals: [], carried: false });
+      const entry = byName.get(k);
+      if (ing.quantity > 0) entry.totals.set(ing.unit, (entry.totals.get(ing.unit) || 0) + ing.quantity * c.servings);
+      if (!entry.meals.includes(c.meal.name)) entry.meals.push(c.meal.name);
+      if (c.carried) entry.carried = true;
     }
   }
   const buy = [];
   const onHand = [];
-  for (const [k, line] of lines) {
-    const inv = findInventory(line.name);
-    const evidence = inv && inv.amount === 'enough' && !line.carried;
-    const have = state.override[k] ? state.override[k] === 'have' : evidence;
-    line.check = !have && (line.carried || (inv && inv.amount !== 'enough'));
-    (have ? onHand : buy).push(line);
+  for (const [k, entry] of byName) {
+    const inv = findInventory(entry.name);
+    const evidence = inv && inv.amount === 'enough' && !entry.carried;
+    const mark = state.marks[k];
+    const have = mark ? mark === 'have' : evidence;
+    const check = !have && Boolean(entry.carried || (inv && inv.amount !== 'enough'));
+    const amounts = [...entry.totals].map(([unit, quantity]) => formatAmount(quantity, unit));
+    for (const amount of amounts.length ? amounts : ['']) {
+      (have ? onHand : buy).push({ name: entry.name, amount, meals: entry.meals, check });
+    }
   }
-  return { buy, onHand };
+  return { buy, onHand, waiting, failed };
+}
+
+// One line of the copied list: the name first, for Walmart's search box.
+function copyLine(line) {
+  return line.amount ? `${line.name} (${line.amount})` : line.name;
 }
 
 function areaButtons(action, selected) {
@@ -252,8 +353,9 @@ const screens = {
         <p><button class="small" data-action="retry-load">Try again</button></p>`;
     }
     for (const area of (state.loading || state.loadError) ? [] : AREAS) {
-      html += `<p><strong>${AREA_LABEL[area]}</strong></p>`;
       const inArea = state.inventory.filter(i => i.area === area);
+      html += `<div class="row"><strong class="grow">${AREA_LABEL[area]}</strong>
+        ${inArea.length ? `<button class="small" data-action="clear-area" data-area="${area}">Clear All</button>` : ''}</div>`;
       if (!inArea.length) html += `<p class="muted">Nothing confirmed yet.</p>`;
       for (const source of ['photo', 'manual']) {
         const items = inArea.filter(i => i.source === source).sort((a, b) => a.name.localeCompare(b.name));
@@ -304,39 +406,41 @@ const screens = {
   },
 
   list() {
-    const { buy, onHand } = buildList();
+    const { buy, onHand, waiting, failed } = buildList();
     if (!buy.length && !onHand.length) return `<p class="muted">Pick meals on the Ideas screen to build a list.</p>`;
-    let html = `<div class="fake">Quantities come in Phase 4.</div>`;
-    html += `<h2>To buy (${buy.length})</h2>`;
-    for (const line of buy) {
-      html += `<div class="card row"><div class="grow">${esc(line.name)}
-          ${line.check ? '<span class="check">check</span>' : ''}
-          <div class="muted">for ${line.meals.map(esc).join(', ')}</div></div>
-        <button class="small" data-action="have-it" data-name="${esc(line.name)}">Have it</button></div>`;
+    let html = '';
+    if (waiting.length) html += `<p class="muted">Getting amounts for ${waiting.map(esc).join(', ')}…</p>`;
+    if (failed.length) {
+      html += `<p class="muted">Couldn't get amounts for ${failed.map(esc).join(', ')}. Its items are listed without amounts and will be tried again next time you open the List.</p>`;
     }
+    const shown = new Set();   // the "Have it" location choice shows once per item
+    const line = (l, button) => {
+      const k = key(l.name);
+      const open = state.haveFor === k && !shown.has(k);
+      shown.add(k);
+      let row = `<div class="card"><div class="row"><div class="grow">${esc(l.name)}
+          ${l.amount ? `<strong>${esc(l.amount)}</strong>` : ''}
+          ${l.check ? '<span class="check">check</span>' : ''}
+          <div class="muted">for ${l.meals.map(esc).join(', ')}</div></div>${button}</div>`;
+      if (open) {
+        row += `<p class="muted">Add to your kitchen in:</p>${areaButtons('have-area', state.haveArea)}
+          <div class="buttons"><button data-action="have-cancel">Cancel</button>
+            <button class="primary" data-action="have-save" data-name="${esc(l.name)}">Save</button></div>`;
+      }
+      return row + '</div>';
+    };
+    html += `<h2>To buy (${buy.length})</h2>`;
+    for (const l of buy) html += line(l, `<button class="small" data-action="have-it" data-name="${esc(l.name)}">Have it</button>`);
     html += `<p><button class="primary" data-action="copy">Copy list</button></p>`;
     html += `<h2>Items on Hand (${onHand.length})</h2>`;
     if (!onHand.length) html += `<p class="muted">None.</p>`;
-    for (const line of onHand) {
-      html += `<div class="card row"><div class="grow">${esc(line.name)}
-          <div class="muted">for ${line.meals.map(esc).join(', ')}</div></div>
-        <button class="small" data-action="buy-it" data-name="${esc(line.name)}">Buy it</button></div>`;
-    }
+    for (const l of onHand) html += line(l, `<button class="small" data-action="buy-it" data-name="${esc(l.name)}">Buy it</button>`);
     return html;
   },
 
   cook() {
-    let html = `<div class="fake">Marking a meal cooked doesn't change your saved kitchen until Phase 4.</div><h2>Current Period</h2>`;
+    let html = `<h2>Current Period</h2>`;
     if (!state.chosen.length) html += `<p class="muted">No meals picked yet.</p>`;
-    if (state.stillHave !== null) {
-      const c = state.chosen[state.stillHave];
-      html += `<div class="card"><strong>Still have any of these?</strong>
-        <p class="muted">Marking ${esc(c.meal.name)} cooked removed these from On hand. Select any you still have.</p>`;
-      c.removed.forEach((item, i) => {
-        html += `<label class="row"><input type="checkbox" class="still-have" data-i="${i}"> ${esc(item.name)}</label>`;
-      });
-      html += `<p><button class="primary" data-action="still-have-done">Done</button></p></div>`;
-    }
     state.chosen.forEach((c, i) => {
       const cooked = c.status === 'cooked';
       // Tapping the card opens the same ingredients window as on Ideas (C4).
@@ -387,36 +491,91 @@ function scanReview() {
   html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
       <button class="small" data-action="scan-add">Add</button></div>
     <div class="buttons"><button data-action="scan-cancel">Cancel</button>
-      <button class="primary" data-action="scan-confirm" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : 'Confirm'}</button></div></div>`;
+      ${saveButton('scan-confirm', 'Confirm')}</div></div>`;
   return html;
 }
 
-// Pop-up sheets drawn over the current screen.
+// Mark a meal cooked: the Worker removes its matching kitchen items except
+// the ones in keep, and remembers what it removed for Undo, in one step.
+// Returns true when saved.
+async function cookMeal(periodId, keep) {
+  const data = await save(() => api.updatePeriodMeal(periodId, { status: 'cooked', keep }));
+  if (!data) return false;
+  setPeriod(data.period);
+  state.inventory = data.items;
+  return true;
+}
+
+// Keep only the given uncooked meals, marked as carried over. Saved in one
+// all-or-nothing step; if it fails, nothing changes and the sheet stays open.
+async function startPeriod(carryIds) {
+  const period = await save(() => api.newPeriod(carryIds));
+  if (!period) return;
+  setPeriod(period);
+  state.marks = {};              // the Worker clears the List taps too
+  state.stillHave = null;
+  state.periodStep = null;
+  toast('New Period started');
+}
+
+// The main button of a pop-up or review that saves: greyed out with
+// "Saving…" while the save runs, the same everywhere.
+function saveButton(action, label) {
+  return `<button class="primary" data-action="${action}" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : label}</button>`;
+}
+
+// Meal details, "Still have any of these?" and the carry-over list are full screens, like the
+// scan review (Phase 2 C2): a long list scrolls with the page, never inside
+// a pop-up, because iPhones can miss taps in an inner scroll area when the
+// page is zoomed. The bottom bar is hidden, so only their buttons leave them.
+function mealDetail() {
+  const m = findMeal(state.detailId);
+  const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
+  const need = m.items_missing.map(n => `<li>${esc(n)}</li>`).join('');
+  return `<h2>${esc(m.name)}</h2><div class="card"><p class="muted">${esc(m.description)}</p>
+    <h3>All ingredients</h3><ul>${have}${need}</ul>
+    <h3>Missing (${m.items_missing.length})</h3>
+    ${m.items_missing.length ? `<ul>${need}</ul>` : '<p>Nothing. You have everything.</p>'}
+    <button class="primary" data-action="close-sheet">Close</button></div>`;
+}
+
+function stillHaveScreen() {
+  // C7: nothing leaves the Kitchen until Done. Cancel leaves the meal uncooked.
+  // C4: the area shows on each line, so an item kept in two areas is clear.
+  const rows = state.stillHave.items.map((item, i) =>
+    `<label class="row"><input type="checkbox" class="still-have" data-i="${i}" ${item.ticked ? 'checked' : ''}> ${esc(item.name)}
+      <span class="muted">· ${AREA_LABEL[item.area] || ''}</span></label>`).join('');
+  return `<h2>Still have any of these?</h2><div class="card">
+    <p class="muted">Marking this meal cooked removes these from your kitchen. Select any you still have.</p>${rows}
+    <div class="buttons"><button data-action="still-have-cancel">Cancel</button>
+      ${saveButton('still-have-done', 'Done')}</div></div>`;
+}
+
+function carryScreen() {
+  // Only shown when at least one meal is uncooked (C6).
+  const rows = state.chosen.map((c, i) => ({ c, i })).filter(x => x.c.status === 'chosen').map(({ c, i }) =>
+    `<label class="row"><input type="checkbox" class="carry" data-i="${i}" ${state.carryTicked.has(c.id) ? 'checked' : ''}> ${esc(c.meal.name)}</label>`).join('');
+  return `<h2>Carry over uncooked meals?</h2><div class="card">
+    <p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}
+    <div class="buttons"><button data-action="period-cancel">Cancel</button>
+      ${saveButton('period-carry', 'Start a new Period')}</div></div>`;
+}
+
+// Short pop-ups (yes/no questions) drawn over the current screen. Each
+// closes only through its own buttons, never by a tap outside it.
 function overlay() {
-  if (state.detailId !== null) {
-    const m = findMeal(state.detailId);
-    const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
-    const need = m.items_missing.map(n => `<li>${esc(n)}</li>`).join('');
-    return `<div class="overlay" data-action="close-sheet"><div class="sheet" data-sheet>
-      <h3>${esc(m.name)}</h3><p class="muted">${esc(m.description)}</p>
-      <h2>All ingredients</h2><ul>${have}${need}</ul>
-      <h2>Missing (${m.items_missing.length})</h2>
-      ${m.items_missing.length ? `<ul>${need}</ul>` : '<p>Nothing. You have everything.</p>'}
-      <button class="primary" data-action="close-sheet">Close</button></div></div>`;
+  if (state.clearArea) {
+    const label = AREA_LABEL[state.clearArea];
+    const count = state.inventory.filter(i => i.area === state.clearArea).length;
+    return `<div class="overlay"><div class="sheet" data-sheet><h3>Clear all ${label} items?</h3>
+      <p class="muted">This removes ${count} item${count === 1 ? '' : 's'} from your ${label}.</p>
+      <div class="buttons"><button data-action="clear-cancel">Cancel</button>
+        ${saveButton('clear-yes', 'Clear All')}</div></div></div>`;
   }
   if (state.periodStep === 'confirm') {
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Start a new Period?</h3>
-      <div class="buttons"><button data-action="period-cancel">No</button>
-        <button class="primary" data-action="period-yes">Yes</button></div></div></div>`;
-  }
-  if (state.periodStep === 'carry') {
-    const uncooked = state.chosen.map((c, i) => ({ c, i })).filter(x => x.c.status === 'chosen');
-    const rows = uncooked.map(({ c, i }) =>
-      `<label class="row"><input type="checkbox" class="carry" data-i="${i}"> ${esc(c.meal.name)}</label>`).join('');
-    return `<div class="overlay"><div class="sheet" data-sheet><h3>Carry over uncooked meals?</h3>
-      ${uncooked.length ? `<p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}` : '<p class="muted">Every meal was cooked.</p>'}
       <div class="buttons"><button data-action="period-cancel">Cancel</button>
-        <button class="primary" data-action="period-carry">Start new Period</button></div></div></div>`;
+        ${saveButton('period-yes', 'Start a new Period')}</div></div></div>`;
   }
   return '';
 }
@@ -453,7 +612,9 @@ async function loadInventory() {
     state.dislikes = data.dislikes;
     state.ideas = data.ideas;
     setPeriod(data.period);
+    setMarks(data.marks);
     state.cooldownUntil = data.cooldownUntil;
+    ensureIngredients();
     if (cooldownLeft()) startCooldownTimer();
   } catch (err) {
     if (err.status === 401) state.passcodeError = Boolean(localStorage.getItem(PASSCODE_KEY));
@@ -531,7 +692,6 @@ async function scanPhotos(files, area) {
       could_not_identify: merged.could_not_identify,
       unread: files.length - read.length,
     };
-    window.scrollTo(0, 0);
   } finally {
     state.scanning = false;
     render();
@@ -564,6 +724,16 @@ const actions = {
       state.scan = null;
       toast('Items confirmed');
     }
+  },
+  'clear-area': el => { state.clearArea = el.dataset.area; },
+  'clear-cancel': () => { state.clearArea = null; },
+  'clear-yes': async () => {
+    const area = state.clearArea;
+    const items = await save(() => api.clearArea(area));
+    if (!items) return;            // the question stays open so it can be retried
+    state.inventory = items;
+    state.clearArea = null;
+    toast(`${AREA_LABEL[area]} cleared`);
   },
   'inv-remove': async el => {
     const saved = await save(() => api.removeItem(Number(el.dataset.id)));
@@ -619,20 +789,41 @@ const actions = {
     const id = Number(el.dataset.id);
     const c = chosenEntry(id);
     const period = await save(() => (c ? api.unpick(c.id) : api.pick(id, state.settings.servings)));
-    if (period) setPeriod(period);
+    if (period) {
+      setPeriod(period);
+      ensureIngredients();       // amounts are fetched in the background
+    }
   },
   servings: async el => {
     const c = chosenEntry(Number(el.dataset.id));
     const servings = Math.min(12, Math.max(1, c.servings + Number(el.dataset.step)));
     if (servings === c.servings) return;
-    const period = await save(() => api.updatePeriodMeal(c.id, { servings }));
-    if (period) setPeriod(period);
+    const data = await save(() => api.updatePeriodMeal(c.id, { servings }));
+    if (data) setPeriod(data.period);
   },
-  'have-it': el => { state.override[key(el.dataset.name)] = 'have'; },
-  'buy-it': el => { state.override[key(el.dataset.name)] = 'buy'; },
+  // "Have it" asks where the item lives, then adds it to the kitchen (answer 3).
+  // Always starts on Fridge, the far-left option (change C1).
+  'have-it': el => {
+    state.haveFor = key(el.dataset.name);
+    state.haveArea = 'fridge';
+  },
+  'have-area': el => { state.haveArea = el.dataset.area; },
+  'have-cancel': () => { state.haveFor = null; },
+  'have-save': async el => {
+    const data = await save(() => api.haveIt(el.dataset.name, state.haveArea));
+    if (!data) return;
+    state.inventory = data.items;
+    setMarks(data.marks);
+    state.haveFor = null;
+    toast(`Added to ${AREA_LABEL[state.haveArea]}`);
+  },
+  'buy-it': async el => {
+    const marks = await save(() => api.buyIt(el.dataset.name));
+    if (marks) setMarks(marks);
+  },
   copy: async () => {
     // Copies the buy list exactly as shown: one item per line.
-    const text = buildList().buy.map(l => l.name).join('\n');
+    const text = buildList().buy.map(copyLine).join('\n');
     try {
       await navigator.clipboard.writeText(text);
       toast('List copied');
@@ -642,52 +833,39 @@ const actions = {
     }
   },
   'mark-cooked': async el => {
-    // DESIGN.md on-hand rule 4: cooking removes the meal's on-hand ingredients.
-    // The cooked mark is saved; the kitchen change is not, until Phase 4.
-    let c = state.chosen[el.dataset.i];
-    const period = await save(() => api.updatePeriodMeal(c.id, { status: 'cooked' }));
-    if (!period) return;
-    setPeriod(period);
-    c = state.chosen[el.dataset.i];
-    c.removed = state.inventory.filter(i => c.meal.items_used.some(n => key(n) === key(i.name)));
-    state.inventory = state.inventory.filter(i => !c.removed.includes(i));
-    c.status = 'cooked';
-    if (c.removed.length) state.stillHave = Number(el.dataset.i);
+    // DESIGN.md on-hand rule 4. The pop-up lists the kitchen items that match
+    // the meal; nothing is saved until Done (C7). No matches: no question.
+    const c = state.chosen[el.dataset.i];
+    const names = new Set([...c.meal.items_used, ...c.meal.items_missing].map(key));
+    const matches = state.inventory.filter(i => names.has(key(i.name)));
+    if (!matches.length) return cookMeal(c.id, []);
+    // Answer 4: spices and oils (staples) start ticked.
+    const staples = new Set((c.meal.ingredients || []).filter(i => i.staple).map(i => key(i.name)));
+    state.stillHave = { periodId: c.id, items: matches.map(i => ({ id: i.id, name: i.name, area: i.area, ticked: staples.has(key(i.name)) })) };
   },
-  'still-have-done': () => {
-    const c = state.chosen[state.stillHave];
-    document.querySelectorAll('.still-have:checked').forEach(box => {
-      const item = c.removed[box.dataset.i];
-      if (!findInventory(item.name)) state.inventory.push(item);
-    });
-    state.stillHave = null;
+  'still-have-cancel': () => { state.stillHave = null; },   // meal stays uncooked, kitchen unchanged
+  'still-have-done': async () => {
+    const s = state.stillHave;
+    const keep = s.items.filter(i => i.ticked).map(i => i.id);
+    if (await cookMeal(s.periodId, keep)) state.stillHave = null;   // on failure the pop-up stays open to retry
   },
   'undo-cooked': async el => {
-    // DESIGN.md on-hand rule 5: undo restores what cooking removed.
-    let c = state.chosen[el.dataset.i];
-    const period = await save(() => api.updatePeriodMeal(c.id, { status: 'chosen' }));
-    if (!period) return;
-    setPeriod(period);
-    c = state.chosen[el.dataset.i];
-    for (const item of c.removed) if (!findInventory(item.name)) state.inventory.push(item);
-    c.removed = [];
-    c.status = 'chosen';
-    if (state.stillHave === Number(el.dataset.i)) state.stillHave = null;
+    // DESIGN.md on-hand rule 5: the Worker puts back exactly what cooking removed.
+    const c = state.chosen[el.dataset.i];
+    const data = await save(() => api.updatePeriodMeal(c.id, { status: 'chosen' }));
+    if (!data) return;
+    setPeriod(data.period);
+    state.inventory = data.items;
   },
   'period-start': () => { state.periodStep = 'confirm'; },
   'period-cancel': () => { state.periodStep = null; },
-  'period-yes': () => { state.periodStep = 'carry'; },
+  'period-yes': async () => {
+    // C6: with every meal cooked there is nothing to carry over, so start now.
+    if (state.chosen.some(c => c.status === 'chosen')) { state.carryTicked = new Set(); state.periodStep = 'carry'; }
+    else await startPeriod([]);
+  },
   'period-carry': async () => {
-    // Keep only the ticked uncooked meals, marked as carried over. Saved in
-    // one all-or-nothing step; if it fails, nothing changes.
-    const carryIds = [...document.querySelectorAll('.carry:checked')].map(box => state.chosen[box.dataset.i].id);
-    const period = await save(() => api.newPeriod(carryIds));
-    if (!period) return;
-    setPeriod(period);
-    state.override = {};
-    state.stillHave = null;
-    state.periodStep = null;
-    toast('New Period started');
+    await startPeriod([...state.carryTicked]);
   },
   diet: async el => {
     const settings = await save(() => api.saveSettings({ diet: el.dataset.diet }));
@@ -724,17 +902,23 @@ function render() {
       <div class="buttons"><button class="primary" data-action="passcode-save">Save</button></div></div>`;
     return;
   }
-  // While a scan is being reviewed, the review is the whole screen and the
-  // bottom bar is hidden, so the only ways out are Cancel and Confirm.
-  document.body.classList.toggle('reviewing', Boolean(state.scan));
-  if (state.scan) {
-    $('#title').textContent = 'Kitchen';
-    $('#screen').innerHTML = scanReview();
+  // Full screens (scan review, meal details, Still have, carry-over): the
+  // bottom bar is hidden, so the only ways out are their own buttons. All of
+  // them return you to the spot on the page you left.
+  const full = state.scan ? scanReview : state.stillHave ? stillHaveScreen
+    : state.periodStep === 'carry' ? carryScreen : state.detailId !== null ? mealDetail : null;
+  document.body.classList.toggle('reviewing', Boolean(full));
+  const name = currentScreen();
+  $('#title').textContent = state.scan ? 'Kitchen' : name[0].toUpperCase() + name.slice(1);
+  if (full) {
+    const opening = state.returnScroll === null;
+    if (opening) state.returnScroll = window.scrollY;
+    $('#screen').innerHTML = full();
+    if (opening) window.scrollTo(0, 0);
     return;
   }
-  const name = currentScreen();
-  $('#title').textContent = name[0].toUpperCase() + name.slice(1);
   $('#screen').innerHTML = screens[name]() + overlay();
+  if (state.returnScroll !== null) { window.scrollTo(0, state.returnScroll); state.returnScroll = null; }   // back where you were
   document.querySelectorAll('nav a').forEach(a => {
     if (a.getAttribute('href') === '#' + name) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -764,8 +948,6 @@ document.addEventListener('click', async e => {
   if (e.target.closest('#menu-btn')) { toggleMenu($('#menu').style.display !== 'block'); return; }
   toggleMenu(false);
   const el = e.target.closest('[data-action]');
-  // Taps inside a sheet don't close it unless they hit a button inside it.
-  if (el && el.dataset.action === 'close-sheet' && e.target.closest('[data-sheet]') && !e.target.closest('button')) return;
   if (!el || el.matches('input[type=text]')) return;
   const action = actions[el.dataset.action];
   if (!action) return;
@@ -812,6 +994,11 @@ document.addEventListener('change', e => {
     el.value = '';                 // lets the same photo be picked again later
     if (files.length > MAX_PHOTOS) toast(`Only the first ${MAX_PHOTOS} photos were used.`);
     scanPhotos(files.slice(0, MAX_PHOTOS), state.uploadArea);
+  } else if (el.classList.contains('carry')) {
+    const id = state.chosen[el.dataset.i].id;
+    if (el.checked) state.carryTicked.add(id); else state.carryTicked.delete(id);
+  } else if (el.classList.contains('still-have') && state.stillHave) {
+    state.stillHave.items[el.dataset.i].ticked = el.checked;   // a redraw keeps the ticks
   } else if (el.dataset.action === 'scan-name') {
     state.scan.items[el.dataset.i].name = el.value;
   } else if (el.id === 'servings') {
@@ -824,5 +1011,12 @@ document.addEventListener('change', e => {
   }
 });
 
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => {
+  state.haveFor = null;
+  if (currentScreen() === 'list') {
+    state.buildFailed.clear();     // try failed amounts again
+    ensureIngredients();
+  }
+  render();
+});
 loadInventory();

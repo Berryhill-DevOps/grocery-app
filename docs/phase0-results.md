@@ -85,6 +85,28 @@ main_ingredients: the 2 ingredients that define the meal.
 Return JSON only, with each meal on its own line: {"meals": [{"name": "", "description": "", "main_ingredients": ["", ""], "items_used": [], "items_missing": []}]}.
 ```
 
+- **v4 (Phase 4 change C2, Dec 17, 2026):** v3 plus one line after `main_ingredients`, because "spaghetti" read as a meal on the List:
+
+```
+Name every ingredient the way a grocery store sells it, never by a dish name: "spaghetti pasta", not "spaghetti".
+```
+
+Since Dec 17, 2026, Generate sends this prompt with the model's thinking step turned off and the reply locked to the meal JSON shape (structured outputs). The prompt text is unchanged.
+
+## Ingredients prompt
+
+- **v1 (Phase 4, Dec 17, 2026; not run in the Console first, tested live by John):** one call per picked meal, using the exact ingredient names Generate returned. Thinking off, reply locked to the ingredients JSON shape, units limited to a fixed list. Text in `worker.js`, `ingredientsPrompt()`.
+
+```
+List the ingredients for 1 serving of this meal, with amounts.
+Meal: {name}. {description}
+Use exactly these ingredient names, each once: {items used and items missing, separated by "; "}.
+quantity: the amount for 1 serving, as a number. Use 0 only for "to taste".
+unit: one of lb, oz, cup, tbsp, tsp, clove, can, slice, bunch, head, package, pinch, or "" for whole items you count (2 eggs is quantity 2, unit "").
+staple: true for spices, dried herbs, salt, pepper, cooking oils, vinegars and condiments that last a long time. Otherwise false.
+Return JSON only: {"ingredients": [{"name": "", "quantity": 0, "unit": "", "staple": false}]}.
+```
+
 ## Findings
 
 - Food moved into unlabeled containers (flour, sugar in canisters) is not identifiable from a photo. The model correctly reports it under `could_not_identify`. Those items get added by hand on the confirm screen.
