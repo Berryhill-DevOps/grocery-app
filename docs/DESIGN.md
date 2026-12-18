@@ -61,8 +61,8 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 | Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z). Each area has its own light color, a centered name with +/− to show or hide its items (remembered on the phone), and a Clear All button on the right (asks to confirm); Collapse All sits at the top. Items have no enough / low / unsure tags. Tapping an item sets, changes or clears an optional amount: a number and a unit (lb, oz, cup, tbsp, tsp, clove, can, slice, bunch, head, package, pinch, or count). Then manual add with a location choice (skipped with no message if that name is already in any area), then "Upload photo of items on hand". The confirm step is its own full screen that only Cancel or Confirm leaves |
 | Ideas | A Family / Just me toggle, meal type (Breakfast, Lunch, Dinner, each its own color), diet dropdown (its own color; its choices follow the toggle) beside the hint, Generate New Ideas (with gears), pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients on a full screen |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy. A "check" line shows both Have it and Buy it; Buy it removes the check until a new Period |
-| Cook | The Current Period: picked meals with servings, each labeled Family or Just me (beside the C13 meal-type label), mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients screen as Ideas |
-| Settings (☰ menu) | Default diet (the same dropdown as Ideas), dislikes, default servings for Just me (2) and Family (5), and which mode Ideas starts on: Last used (the default), Just me or Family |
+| Cook | The Current Period: one summary line counting meals by type across both modes (C13), then picked meals with servings, each with a colored label such as "Dinner · Family" (C13 and C14), mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients screen as Ideas |
+| Settings (☰ menu) | Default diet (the same dropdown as Ideas), dislikes, default diet for Just me and for Family (Healthy to start), default servings for Just me (2) and Family (5), and which mode Ideas starts on: Last used (the default), Just me or Family |
 
 **Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks on a full screen which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
 
@@ -93,7 +93,7 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 
 | Table | Key fields |
 | --- | --- |
-| `settings` | diet, default servings (Just me; Family has its own, 5), the mode Ideas starts on and the last mode used, and when Generate last called the AI (for the 30-second wait). Dislikes have their own table |
+| `settings` | diet and default servings for Just me, and for Family (Healthy and 5 to start), the mode Ideas starts on and the last mode used, and when Generate last called the AI (for the 30-second wait). Dislikes have their own table |
 | `inventory` | name, area (fridge, freezer, pantry), amount (always "enough" since Phase 5 C12; old low rows were removed and unsure rows became on hand, logged as `amount_cleanup`), source (photo or manual), confirmed time (UTC). One row per name per area |
 | `inventory_qty` | optional typed amount for a Kitchen row: quantity (above 0, up to 1000) and unit. Photos never set it; a re-scan keeps it |
 | `dislikes` | name (1 to 40 characters, unique in any capitalization) |
@@ -111,7 +111,7 @@ The shopping list itself is not stored: it is worked out from the Current Period
 - **Healthy:** kid-friendly complete meals (protein, healthy fat, vegetables), no Keto or Low-carb limits.
 - **No preference:** anything kids like, with no health rule at all: pizza, hamburgers, chips, pop, sweet or carb-heavy meals. The complete-meal rule does not apply here.
 
-Family ideas are American everyday dishes (spaghetti and tacos count), with no other cuisines, and seafood only rarely. Family meals default to 5 servings. My dislikes apply in both modes. Saved ideas, the "don't repeat" list and switching never generating all work per mode, diet and meal type. The C10 spoken-for rule covers Cook meals of both modes, since they share one Kitchen and one List.
+Family ideas are American everyday dishes (spaghetti and tacos count), with no other cuisines, and seafood only rarely. Family meals default to 5 servings and to the Healthy preset; both are set in Settings. My dislikes apply in both modes. Saved ideas, the "don't repeat" list and switching never generating all work per mode, diet and meal type. The C10 spoken-for rule covers Cook meals of both modes, since they share one Kitchen and one List.
 
 **Diet presets** are short text rules sent with each request: Keto, Low-carb, No Diet for Just me; Healthy and No preference for Family. One preset at a time. No Diet favors meals built around a carb base. The rule text is in `docs/phase0-results.md`. Adding a preset means adding one entry. Any carb figures from AI are estimates.
 
@@ -248,7 +248,8 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 5 | C10 | Meal prompt v5: new ideas are clearly different dishes from the meals on Cook (same protein is fine), and Kitchen items those meals use count as spoken for. They stay in the Kitchen until cooked |
 | 5 | C11 | Ideas: the diet buttons become one dropdown; the colored meal-type buttons stay |
 | 5 | C12 | Kitchen: no enough / low / unsure (low counts as none), optional typed amount per item. List: typed amounts are compared with what meals need; a shared item with no amount gets "check", and Buy it removes it. Supersedes C7's amount colors (orange and yellow remain only on the scan-review hints) |
-| PR 6 | C14 (planned) | Family / Just me: Toggle on Ideas; Family presets Healthy and No preference; American only, rarely seafood, 5 servings; Settings picks the starting mode (Last used by default); Cook label; meal prompt v6. Pickup 1 waits for it |
+| PR 6 | C13 (planned) | Cook: one summary line counting meals by type across both modes, and a colored label on each meal such as "Dinner · Family" |
+| PR 6 | C14 (planned) | Family / Just me: Toggle on Ideas; Family presets Healthy and No preference; American only, rarely seafood, Family default diet (Healthy) and servings (5) in Settings; Settings picks the starting mode (Last used by default); colored Cook label; meal prompt v6. Pickup 1 waits for it |
 
 ## Open decisions
 
