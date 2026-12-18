@@ -181,8 +181,6 @@ export default {
       if (route === 'POST /api/ingredients') return await buildIngredients(request, env);
       if (route === 'POST /api/list/have') return await haveIt(request, env);
       if (route === 'POST /api/list/buy') return await buyIt(request, env);
-      const keep = url.pathname.match(/^\/api\/period\/(\d+)\/keep$/);
-      if (request.method === 'POST' && keep) return await keepItems(Number(keep[1]), request, env);
       const dislike = url.pathname.match(/^\/api\/dislikes\/(\d+)$/);
       if (request.method === 'DELETE' && dislike) return await removeDislike(Number(dislike[1]), env);
       const period = url.pathname.match(/^\/api\/period\/(\d+)$/);
@@ -759,7 +757,8 @@ async function unpickMeal(id, env) {
 // Servings and the cooked mark. Cooking changes the kitchen (DESIGN.md
 // on-hand rules 4 and 5):
 //   - Mark cooked removes every kitchen item that matches one of the meal's
-//     ingredients (any area), and records exactly which rows it removed.
+//     ingredients (any area), except the rows in keep (the ones ticked in
+//     "Still have any of these?"), and records exactly which rows it removed.
 //   - Undo puts those rows back as they were (same id, area and amount).
 // The status change, the kitchen change and the record are one batch, so
 // either all of it is saved or none of it.
@@ -769,7 +768,11 @@ async function updatePeriodMeal(id, request, env) {
   if (!row) throw new BadRequest('That meal is no longer in the Period.');
   const statements = [];
   let removed = [];
+  let kept = [];
   let restored = 0;
+  if (body.keep !== undefined && !(Array.isArray(body.keep) && body.keep.every(Number.isInteger))) {
+    throw new BadRequest('The still-have list is not valid.');
+  }
   if (body.servings !== undefined) {
     if (!Number.isInteger(body.servings) || body.servings < 1 || body.servings > 12) throw new BadRequest('Servings must be 1 to 12.');
     statements.push(env.DB.prepare('UPDATE period_meals SET servings = ? WHERE id = ?').bind(body.servings, id));
@@ -781,7 +784,10 @@ async function updatePeriodMeal(id, request, env) {
       if (body.status === 'cooked') {
         const [meal] = await getMeals(env, [row.meal_id]);
         const names = new Set(mealNames(meal).map(n => n.toLowerCase()));
-        removed = (await listInventory(env)).filter(i => names.has(i.name.toLowerCase()));
+        const keepIds = new Set(body.keep || []);
+        const matches = (await listInventory(env)).filter(i => names.has(i.name.toLowerCase()));
+        removed = matches.filter(i => !keepIds.has(i.id));
+        kept = matches.filter(i => keepIds.has(i.id));
         if (removed.length) {
           statements.push(env.DB.prepare(`DELETE FROM inventory WHERE id IN (${removed.map(() => '?').join(',')})`)
             .bind(...removed.map(i => i.id)));
@@ -802,7 +808,7 @@ async function updatePeriodMeal(id, request, env) {
   await env.DB.batch(statements);
   log('period_update', {
     id, servings: body.servings, status: body.status,
-    removed: removed.map(i => i.name), restored,
+    removed: removed.map(i => i.name), kept: kept.map(i => i.name), restored,
   });
   return reply({ period: await listPeriod(env), items: await listInventory(env), removed });
 }
@@ -812,25 +818,6 @@ async function updatePeriodMeal(id, request, env) {
 function restoreItem(env, i) {
   return env.DB.prepare('INSERT OR IGNORE INTO inventory (id, name, area, amount, source, confirmed) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(i.id, i.name, i.area, i.amount, i.source, i.confirmed);
-}
-
-// "Still have any of these?": put back the ticked items cooking removed, and
-// take them out of the record so Undo doesn't add them twice.
-async function keepItems(id, request, env) {
-  const body = await readJson(request);
-  if (!Array.isArray(body.ids) || !body.ids.every(Number.isInteger)) throw new BadRequest('Item list is missing.');
-  const record = await env.DB.prepare('SELECT items FROM cooked_removed WHERE period_meal_id = ?').bind(id).first();
-  if (!record) throw new BadRequest('Nothing to put back for that meal.');
-  const wanted = new Set(body.ids);
-  const items = JSON.parse(record.items);
-  const keep = items.filter(i => wanted.has(i.id));
-  const rest = items.filter(i => !wanted.has(i.id));
-  await env.DB.batch([
-    ...keep.map(i => restoreItem(env, i)),
-    env.DB.prepare('UPDATE cooked_removed SET items = ? WHERE period_meal_id = ?').bind(JSON.stringify(rest), id),
-  ]);
-  log('cooked_keep', { id, kept: keep.map(i => i.name) });
-  return reply({ items: await listInventory(env) });
 }
 
 // Start a new Period: keep only the uncooked meals you chose to carry over,

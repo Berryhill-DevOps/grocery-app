@@ -64,7 +64,7 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 | Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients window as Ideas |
 | Settings (☰ menu) | Default diet, dislikes, default servings |
 
-**Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks which uncooked meals to carry over (any or none). Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
+**Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
 
 **Fresh ingredients (proposed):** flag perishable items on the list. When planning 2 weeks, suggest cooking those meals first, or split the list so week 2 fresh items go on a later pickup.
 
@@ -118,7 +118,7 @@ The app removes something from my shopping list only when there is good evidence
 1. An item counts as on hand only after I confirm it from a photo or add it myself.
 2. Only items marked "enough" are skipped. "Low" or "unsure" stays on the list with a "check" note.
 3. A new scan of one area adds to what is already on hand there. An item already listed in that area is not added again; it takes the newer scan's amount. Nothing is removed by a scan: items leave only through Remove or cooking. The kitchen keeps enough, low or unsure, never a number: a photo can't tell 2 lb from 3 lb (Phase 4 answer 1).
-4. Marking a meal cooked removes all its on-hand ingredients from the kitchen (any area), including spices and oils. "Still have any of these?" shows each removed item with its area, starts with spices and oils (staples) ticked, and Done puts the ticked ones back.
+4. Marking a meal cooked opens a "Still have any of these?" pop-up listing the kitchen items that match its ingredients (any area), each with its area, with spices and oils (staples) ticked. Done marks the meal cooked and removes the unticked items. Cancel changes nothing: the meal stays uncooked and the kitchen is untouched. If no kitchen items match, the meal is marked cooked with no pop-up.
 5. Undo restores exactly the rows cooking removed (same area and amount) if I marked the wrong meal.
 6. Items bought at pickup count only after the next photo or manual add.
 7. "Have it" on the List adds the item to the kitchen as "enough" in the area I choose (Fridge is selected first). "Buy it" keeps an item on the buy list without changing the kitchen. Both taps last until a new Period.

@@ -96,11 +96,9 @@ const api = {
     return (await callWorker('DELETE', `/api/period/${periodId}`)).period;
   },
   // Returns { period, items, removed }: cooking changes the kitchen too.
+  // Marking cooked can send keep: [ids], the kitchen rows you still have.
   async updatePeriodMeal(periodId, changes) {
     return callWorker('PATCH', `/api/period/${periodId}`, changes);
-  },
-  async keepItems(periodId, ids) {
-    return (await callWorker('POST', `/api/period/${periodId}/keep`, { ids })).items;
   },
   // Amounts for 1 serving, built by the AI once per meal. Returns the meal.
   async buildIngredients(mealId) {
@@ -151,7 +149,7 @@ const state = {
   haveArea: 'fridge',
   building: new Set(),      // meal ids whose amounts are being fetched
   buildFailed: new Set(),   // meal ids whose amounts failed this time; retried on the next List visit
-  stillHave: null,          // { periodId, items: [{ id, name, area, ticked }] } after Mark cooked
+  stillHave: null,          // { periodId, items: [{ id, name, area, ticked }] } while the Mark cooked pop-up is open
   clearArea: null,          // area whose "Clear All" is waiting to be confirmed
   periodStep: null,         // null | 'confirm' | 'carry'
   settings: { diet: 'Keto', servings: 2 },
@@ -441,17 +439,6 @@ const screens = {
   cook() {
     let html = `<h2>Current Period</h2>`;
     if (!state.chosen.length) html += `<p class="muted">No meals picked yet.</p>`;
-    if (state.stillHave) {
-      const s = state.stillHave;
-      html += `<div class="card"><strong>Still have any of these?</strong>
-        <p class="muted">Marking this meal cooked removed these from your kitchen. Select any you still have.</p>`;
-      // C4: the area shows on each line, so an item kept in two areas is clear.
-      s.items.forEach((item, i) => {
-        html += `<label class="row"><input type="checkbox" class="still-have" data-i="${i}" ${item.ticked ? 'checked' : ''}> ${esc(item.name)}
-          <span class="muted">· ${AREA_LABEL[item.area] || ''}</span></label>`;
-      });
-      html += `<p><button class="primary" data-action="still-have-done">Done</button></p></div>`;
-    }
     state.chosen.forEach((c, i) => {
       const cooked = c.status === 'cooked';
       // Tapping the card opens the same ingredients window as on Ideas (C4).
@@ -506,6 +493,29 @@ function scanReview() {
   return html;
 }
 
+// Mark a meal cooked: the Worker removes its matching kitchen items except
+// the ones in keep, and remembers what it removed for Undo, in one step.
+// Returns true when saved.
+async function cookMeal(periodId, keep) {
+  const data = await save(() => api.updatePeriodMeal(periodId, { status: 'cooked', keep }));
+  if (!data) return false;
+  setPeriod(data.period);
+  state.inventory = data.items;
+  return true;
+}
+
+// Keep only the given uncooked meals, marked as carried over. Saved in one
+// all-or-nothing step; if it fails, nothing changes and the sheet stays open.
+async function startPeriod(carryIds) {
+  const period = await save(() => api.newPeriod(carryIds));
+  if (!period) return;
+  setPeriod(period);
+  state.marks = {};              // the Worker clears the List taps too
+  state.stillHave = null;
+  state.periodStep = null;
+  toast('New Period started');
+}
+
 // Pop-up sheets drawn over the current screen.
 function overlay() {
   if (state.detailId !== null) {
@@ -518,6 +528,17 @@ function overlay() {
       <h2>Missing (${m.items_missing.length})</h2>
       ${m.items_missing.length ? `<ul>${need}</ul>` : '<p>Nothing. You have everything.</p>'}
       <button class="primary" data-action="close-sheet">Close</button></div></div>`;
+  }
+  if (state.stillHave) {
+    // C7: nothing leaves the Kitchen until Done. Cancel leaves the meal uncooked.
+    // C4: the area shows on each line, so an item kept in two areas is clear.
+    const rows = state.stillHave.items.map((item, i) =>
+      `<label class="row"><input type="checkbox" class="still-have" data-i="${i}" ${item.ticked ? 'checked' : ''}> ${esc(item.name)}
+        <span class="muted">· ${AREA_LABEL[item.area] || ''}</span></label>`).join('');
+    return `<div class="overlay"><div class="sheet" data-sheet><h3>Still have any of these?</h3>
+      <p class="muted">Marking this meal cooked removes these from your kitchen. Select any you still have.</p>${rows}
+      <div class="buttons"><button data-action="still-have-cancel">Cancel</button>
+        <button class="primary" data-action="still-have-done">Done</button></div></div></div>`;
   }
   if (state.clearArea) {
     const label = AREA_LABEL[state.clearArea];
@@ -536,8 +557,9 @@ function overlay() {
     const uncooked = state.chosen.map((c, i) => ({ c, i })).filter(x => x.c.status === 'chosen');
     const rows = uncooked.map(({ c, i }) =>
       `<label class="row"><input type="checkbox" class="carry" data-i="${i}"> ${esc(c.meal.name)}</label>`).join('');
+    // Only shown when at least one meal is uncooked (C6).
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Carry over uncooked meals?</h3>
-      ${uncooked.length ? `<p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}` : '<p class="muted">Every meal was cooked.</p>'}
+      <p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}
       <div class="buttons"><button data-action="period-cancel">Cancel</button>
         <button class="primary" data-action="period-carry">Start new Period</button></div></div></div>`;
   }
@@ -798,28 +820,21 @@ const actions = {
     }
   },
   'mark-cooked': async el => {
-    // DESIGN.md on-hand rule 4: the Worker removes the meal's ingredients from
-    // the saved kitchen and remembers exactly what it removed, for Undo.
+    // DESIGN.md on-hand rule 4. The pop-up lists the kitchen items that match
+    // the meal; nothing is saved until Done (C7). No matches: no question.
     const c = state.chosen[el.dataset.i];
-    const data = await save(() => api.updatePeriodMeal(c.id, { status: 'cooked' }));
-    if (!data) return;
-    setPeriod(data.period);
-    state.inventory = data.items;
+    const names = new Set([...c.meal.items_used, ...c.meal.items_missing].map(key));
+    const matches = state.inventory.filter(i => names.has(key(i.name)));
+    if (!matches.length) return cookMeal(c.id, []);
     // Answer 4: spices and oils (staples) start ticked.
     const staples = new Set((c.meal.ingredients || []).filter(i => i.staple).map(i => key(i.name)));
-    state.stillHave = data.removed.length
-      ? { periodId: c.id, items: data.removed.map(i => ({ id: i.id, name: i.name, area: i.area, ticked: staples.has(key(i.name)) })) }
-      : null;
+    state.stillHave = { periodId: c.id, items: matches.map(i => ({ id: i.id, name: i.name, area: i.area, ticked: staples.has(key(i.name)) })) };
   },
+  'still-have-cancel': () => { state.stillHave = null; },   // meal stays uncooked, kitchen unchanged
   'still-have-done': async () => {
     const s = state.stillHave;
-    const ids = [...document.querySelectorAll('.still-have:checked')].map(box => s.items[box.dataset.i].id);
-    if (ids.length) {
-      const items = await save(() => api.keepItems(s.periodId, ids));
-      if (!items) return;          // keep the question open so it can be retried
-      state.inventory = items;
-    }
-    state.stillHave = null;
+    const keep = s.items.filter(i => i.ticked).map(i => i.id);
+    if (await cookMeal(s.periodId, keep)) state.stillHave = null;   // on failure the pop-up stays open to retry
   },
   'undo-cooked': async el => {
     // DESIGN.md on-hand rule 5: the Worker puts back exactly what cooking removed.
@@ -828,22 +843,17 @@ const actions = {
     if (!data) return;
     setPeriod(data.period);
     state.inventory = data.items;
-    if (state.stillHave && state.stillHave.periodId === c.id) state.stillHave = null;
   },
   'period-start': () => { state.periodStep = 'confirm'; },
   'period-cancel': () => { state.periodStep = null; },
-  'period-yes': () => { state.periodStep = 'carry'; },
+  'period-yes': async () => {
+    // C6: with every meal cooked there is nothing to carry over, so start now.
+    if (state.chosen.some(c => c.status === 'chosen')) state.periodStep = 'carry';
+    else await startPeriod([]);
+  },
   'period-carry': async () => {
-    // Keep only the ticked uncooked meals, marked as carried over. Saved in
-    // one all-or-nothing step; if it fails, nothing changes.
     const carryIds = [...document.querySelectorAll('.carry:checked')].map(box => state.chosen[box.dataset.i].id);
-    const period = await save(() => api.newPeriod(carryIds));
-    if (!period) return;
-    setPeriod(period);
-    state.marks = {};              // the Worker clears the List taps too
-    state.stillHave = null;
-    state.periodStep = null;
-    toast('New Period started');
+    await startPeriod(carryIds);
   },
   diet: async el => {
     const settings = await save(() => api.saveSettings({ diet: el.dataset.diet }));
@@ -968,6 +978,8 @@ document.addEventListener('change', e => {
     el.value = '';                 // lets the same photo be picked again later
     if (files.length > MAX_PHOTOS) toast(`Only the first ${MAX_PHOTOS} photos were used.`);
     scanPhotos(files.slice(0, MAX_PHOTOS), state.uploadArea);
+  } else if (el.classList.contains('still-have') && state.stillHave) {
+    state.stillHave.items[el.dataset.i].ticked = el.checked;   // a redraw keeps the ticks
   } else if (el.dataset.action === 'scan-name') {
     state.scan.items[el.dataset.i].name = el.value;
   } else if (el.id === 'servings') {

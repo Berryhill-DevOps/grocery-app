@@ -99,7 +99,7 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] "Have it" asks Fridge, Freezer or Pantry (Fridge selected). Save moves it to Items on Hand and adds it to the Kitchen.
 - [ ] "Buy it" moves an on-hand item to the buy list. Both stay after closing the app.
 - [ ] Copy List: each line reads `name (amount)`. Paste into Notes to check.
-- [ ] Mark a meal cooked: its items leave the Kitchen. "Still have any of these?" reads "Marking this meal cooked…", shows each item's area, and has spices and oils already ticked. Done puts the ticked ones back.
+- [ ] Mark a meal cooked: a "Still have any of these?" pop-up lists its kitchen items with their areas, spices and oils already ticked. Cancel changes nothing. Done marks it cooked and removes only the unticked items.
 - [ ] Undo on that meal: the Kitchen is exactly as before.
 - [ ] Start a new Period: the "Have it" / "Buy it" taps are cleared.
 - [ ] Kitchen: Clear All on an area asks to confirm, then empties only that area.
@@ -155,5 +155,5 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 30-second countdown.
 - [ ] Switching diet or meal type shows the last ideas for that pair, or blank, and never generates.
 - [ ] Cards show 2 main ingredients and the Missing count. Pick adds the meal. Tapping the card opens all ingredients and what's missing.
-- [ ] Cook: "Start a new Period" asks to confirm (No changes nothing), then lists only uncooked meals to carry over. Cancel on the second prompt also changes nothing.
+- [ ] Cook: "Start a new Period" asks to confirm (No changes nothing), then lists only uncooked meals to carry over (skipped when every meal is cooked). Cancel on the second prompt also changes nothing.
 - [ ] Carried-over meals' ingredients show on the List with "check", even ones marked "enough".
