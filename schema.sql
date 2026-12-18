@@ -1,5 +1,6 @@
 -- Grocery app database (Cloudflare D1, which is SQLite).
 -- Phase 2: kitchen inventory. Phase 3: settings, dislikes, meals, Current Period.
+-- Phase 4: meal ingredients, saved List taps, what cooking removed.
 --
 -- Apply it once to the real database:
 --   npx wrangler d1 execute grocery-app --remote --file=./schema.sql
@@ -25,7 +26,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS inventory_name_area
 -- Simple settings: one row per setting. Values are text.
 --   diet          Keto | Low-carb | No Diet
 --   servings      1 to 12
---   generate_at   when Generate last called the AI (UTC), for the 1-minute wait
+--   generate_at   when Generate last called the AI (UTC), for the 30-second wait
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -68,4 +69,34 @@ CREATE TABLE IF NOT EXISTS period_meals (
   status   TEXT NOT NULL CHECK (status IN ('chosen', 'cooked')),
   carried  INTEGER NOT NULL DEFAULT 0 CHECK (carried IN (0, 1)),
   added    TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- Phase 4: ingredients with amounts, saved list taps, and cooking.
+-- ---------------------------------------------------------------------------
+
+-- Ingredients for 1 serving of a meal, built by the AI once, when the meal is
+-- first picked. JSON array: [{ name, quantity, unit, staple }]. quantity 0
+-- means "to taste" or unknown. Code multiplies by servings for the List.
+CREATE TABLE IF NOT EXISTS meal_ingredients (
+  meal_id        INTEGER PRIMARY KEY REFERENCES meals (id),
+  items          TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  created        TEXT NOT NULL
+);
+
+-- "Have it" and "Buy it" taps on the List, kept until a new Period starts.
+-- "Have it" also adds the item to the kitchen (inventory).
+CREATE TABLE IF NOT EXISTS list_marks (
+  name  TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
+  mark  TEXT NOT NULL CHECK (mark IN ('have', 'buy')),
+  added TEXT NOT NULL
+);
+
+-- What "Mark cooked" removed from the kitchen, so Undo can put back exactly
+-- those rows. JSON array of inventory rows. Cleared by Undo or a new Period.
+CREATE TABLE IF NOT EXISTS cooked_removed (
+  period_meal_id INTEGER PRIMARY KEY,
+  items          TEXT NOT NULL,
+  cooked         TEXT NOT NULL
 );

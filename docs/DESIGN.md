@@ -52,7 +52,7 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 4. **Change up the options.** "Generate New Ideas" replaces all 6 ideas with new ones. A picked meal shows "Picked ✓" until the next Generate, and stays on Cook. If any card being replaced was picked, a successful Generate shows "Picked ideas added to Period!" There is no limit on picks. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 30 seconds with a countdown, and the Worker enforces the same limit. Each Generate tells the AI not to repeat the last 60 ideas for that diet and meal type, and the code drops any repeat. The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
 5. **Pick meals and set servings** for each one. Servings can also be changed on Cook.
 6. **Review the shopping list.** Items the app thinks I have are moved to a separate, visible "Items on Hand" list, never dropped silently. "Buy it" moves one back. More photos can be added to narrow it further.
-7. **Trim by hand.** Tap "Have it" on a spice or anything else. Tap again to undo.
+7. **Trim by hand.** Tap "Have it" on a spice or anything else and choose where it lives (Fridge, Freezer or Pantry); it goes into the kitchen. "Buy it" puts an on-hand item back on the list.
 8. **Copy the list** and add the items in the Walmart app. In v1.0, Copy copies the buy list exactly as shown.
 9. **Later, mark meals cooked.** Their ingredients come off the on-hand list. An optional "Still have any of these?" lets me add some back.
 
@@ -87,9 +87,9 @@ The iPhone talks only to my own small backend, which holds the API key and calls
 | --- | --- | --- |
 | Scan photos | One photo per call, area (fridge, freezer or pantry) | Item name, amount (enough, low, unsure), confidence |
 | Suggest meals | Meal type, every item on hand (any amount), diet, dislikes, hint, recent meal names | Meal name, short description, 2 main ingredients, items used, items missing |
-| Build ingredients | Chosen meals, confirmed items | Per-serving ingredients, matching on-hand item if any, perishable flag |
+| Build ingredients | One picked meal: name, description and the exact ingredient names Generate returned | For 1 serving: quantity and unit (from a fixed unit list) per ingredient, and a staple flag (spices, oils, condiments) |
 
-Plain code scales servings, merges duplicate ingredients, subtracts on-hand items, applies cooked meals and saves everything. Mismatched units stay as separate lines. Ingredients are generated only for chosen meals, which saves tokens.
+Plain code scales servings, merges duplicate ingredients, subtracts on-hand items, applies cooked meals and saves everything. Mismatched units stay as separate lines. Ingredients are generated only for chosen meals, once per meal, which saves tokens. Amounts always round up: counted items to whole numbers, cups and spoons to 1/4 or 1/3 steps, lb and oz to 2 decimals. The List shows recipe amounts, not store package sizes. Copy List writes one line per item as `name (amount)`, name first for Walmart's search.
 
 **Data to store**
 
@@ -97,8 +97,15 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 | --- | --- |
 | `settings` | diet, dislikes, default servings |
 | `inventory` | name, area (fridge, freezer, pantry), amount, source (photo or manual), confirmed time (UTC). One row per name per area |
-| `meals` | name, meal type, ingredients, servings, status (option, chosen, cooked) |
-| `shopping_items` | name, quantity, unit, status (buy or have), meals needing it |
+| `dislikes` | name (1 to 40 characters, unique in any capitalization) |
+| `meals` | every idea shown: name, description, meal type, diet, main ingredients, items used, items missing, prompt version |
+| `idea_sets` | the last ideas shown for each diet and meal type |
+| `period_meals` | the Current Period: meal, servings, status (chosen or cooked), carried over |
+| `meal_ingredients` | per meal, built once: 1-serving quantity, unit and staple flag for each ingredient |
+| `list_marks` | "Have it" and "Buy it" taps, cleared by a new Period |
+| `cooked_removed` | the kitchen rows a cooked meal removed, for Undo |
+
+The shopping list itself is not stored: it is worked out from the Current Period, the kitchen and the List taps each time.
 
 **Diet presets** are short text rules sent with each request: Keto, Low-carb, No Diet. One preset at a time. No Diet favors meals built around a carb base. The rule text is in `docs/phase0-results.md`. Adding a preset means adding one entry. Any carb figures from AI are estimates.
 
@@ -110,10 +117,11 @@ The app removes something from my shopping list only when there is good evidence
 
 1. An item counts as on hand only after I confirm it from a photo or add it myself.
 2. Only items marked "enough" are skipped. "Low" or "unsure" stays on the list with a "check" note.
-3. A new scan of one area adds to what is already on hand there. An item already listed in that area is not added again; it takes the newer scan's amount. Nothing is removed by a scan: items leave only through Remove or cooking. (Phase 4: a duplicate adds to the existing quantity.)
-4. Marking a meal cooked removes all its on-hand ingredients, including spices and oils.
-5. Undo restores them if I marked the wrong meal.
+3. A new scan of one area adds to what is already on hand there. An item already listed in that area is not added again; it takes the newer scan's amount. Nothing is removed by a scan: items leave only through Remove or cooking. The kitchen keeps enough, low or unsure, never a number: a photo can't tell 2 lb from 3 lb (Phase 4 answer 1).
+4. Marking a meal cooked removes all its on-hand ingredients from the kitchen (any area), including spices and oils. "Still have any of these?" starts with spices and oils (staples) ticked, and Done puts the ticked ones back.
+5. Undo restores exactly the rows cooking removed (same area and amount) if I marked the wrong meal.
 6. Items bought at pickup count only after the next photo or manual add.
+7. "Have it" on the List adds the item to the kitchen as "enough" in the area I choose (Pantry, or the area it is already in). "Buy it" keeps an item on the buy list without changing the kitchen. Both taps last until a new Period.
 
 **When things fail**
 
@@ -125,6 +133,7 @@ The app removes something from my shopping list only when there is good evidence
 - A failed Generate never replaces the ideas on screen.
 - Dislikes: a list with an X to remove each. 1 to 40 characters each, no duplicates in any capitalization, at most 50. Treated as dislikes, not allergies.
 - If a photo is too dark or blurry to read, ask for a retake.
+- Ingredient amounts: only the meal's own ingredient names are kept; a name the AI leaves out is still listed with no amount; an amount that isn't a sensible number, or a unit not on the list, becomes "amount unknown". If the call fails, the List shows that meal's items without amounts and tries again the next time the List opens.
 
 **Security, sized for one user**
 
@@ -145,7 +154,7 @@ Test the riskiest part, reading my photos, before building any screens.
 | 1. Shell | Five screens with fake data, on the iPhone | I can click through a whole session from my Home Screen |
 | 2. Kitchen scan | Backend, passcode, database, photo scan. Ideas, List and Cook stay on fake data, and marking a meal cooked doesn't change the saved kitchen yet | Confirmed items survive closing the app |
 | 3. Meals | Settings (diet, dislikes list, servings), meal options with meal prompt v3, new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown. Marking cooked saves the mark but doesn't change the saved kitchen yet | Options respect diet and dislikes |
-| 4. List and cooked | Ingredients, subtraction, "Have it", copy, mark cooked | One real pickup planned end to end |
+| 4. List and cooked | Amounts per picked meal (one AI call, saved), merged and rounded on the List, saved "Have it" (adds to the kitchen) and "Buy it", copy as `name (amount)`, mark cooked changes the kitchen with Undo | One real pickup planned end to end |
 | 5. Trial | Use it for 2 pickups | I decide whether it is worth paying for |
 
 **Tests that matter**
@@ -184,6 +193,13 @@ Raised by John on Dec 17, 2026. Not built until he asks.
 - **New-item check.** When adding an item the library doesn't know, ask "Are you sure you want to add [item]?"
 - **Idea quality.** If several Generates in a row find nothing good, capture why (a quick "not this" reason) to improve the prompt.
 
+Raised by John on Dec 17, 2026 (Phase 4 planning). Not built until he asks.
+
+- **Ingredient swaps and conversions.** Easily replace an ingredient with one I use instead, such as garlic cloves with garlic powder (cloves to teaspoons). Not sure yet how it should look.
+- **Package sizes from past purchases.** Remember the bottle or package sizes I bought before, so a future list can suggest packages instead of recipe amounts. Possibly a Setting, to avoid clutter.
+- **Reconfirm "Have it" items.** Ask me to reconfirm manual "Have it" items after 30 days.
+- **Faster entry into the Walmart app.** Like Mealime: step through the list, search each item in Walmart, pick a product, and check it off. Checked Dec 17, 2026: Walmart has no open API for adding to a shopper's cart or list. Its Checkout API is for approved partners only, and the Affiliate API is read-only. A personal app could still open a Walmart search for each item, one tap at a time.
+
 ## Open decisions
 
 | Question | Default until I decide |
@@ -191,7 +207,7 @@ Raised by John on Dec 17, 2026. Not built until he asks.
 | Which AI model runs the app? | Decided: Claude Haiku 5.5 (Phase 0). Grok dropped |
 | Are any dislikes actually allergies? | Treated as dislikes. AI must not be relied on for allergy safety |
 | What does Low-carb or Keto mean in daily carbs? | No numeric limit, text rule only |
-| Should manual "Have it" items expire? | Ask me to reconfirm after 30 days |
+| Should manual "Have it" items expire? | Not in v1.0. Moved to Ideas for later (30-day reconfirm) |
 | Dinners only, or breakfast and lunch too? | Decided: I pick Breakfast, Lunch or Dinner each time |
 
 ## Handoff to Claude

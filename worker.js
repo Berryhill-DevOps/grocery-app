@@ -1,4 +1,4 @@
-// Grocery app backend: one Cloudflare Worker (Phase 3, meals).
+// Grocery app backend: one Cloudflare Worker (Phase 4, list and cooking).
 //
 // What it does:
 //   - Checks the passcode on every /api request.
@@ -8,6 +8,9 @@
 //     only Confirm writes to the database.
 //   - Saves settings and dislikes, asks the AI for meal ideas (checked
 //     against your dislikes in code too), and keeps the Current Period.
+//   - Asks the AI once per picked meal for amounts (1 serving), saves the
+//     List's "Have it" / "Buy it" taps, and changes the kitchen when a meal
+//     is marked cooked (with Undo).
 //
 // Secrets (set with `npx wrangler secret put NAME`, never in this file):
 //   ANTHROPIC_API_KEY   your Anthropic API key
@@ -37,6 +40,34 @@ const MAX_DISLIKE = 40;
 const MAX_DISLIKES = 50;
 const MAX_HINT = 80;
 const MAX_DESCRIPTION = 1000;              // full descriptions (C2)
+
+// Phase 4: ingredient amounts. Units are a fixed list so the same unit is
+// always spelled the same way and amounts can be added up. "" means whole
+// items you count (2 eggs).
+const INGREDIENT_PROMPT_VERSION = 'ingredients-v1';
+const UNITS = ['', 'lb', 'oz', 'cup', 'tbsp', 'tsp', 'clove', 'can', 'slice', 'bunch', 'head', 'package', 'pinch'];
+const MAX_QUANTITY = 1000;                 // per serving; anything larger is treated as unknown
+const INGREDIENTS_SCHEMA = {
+  type: 'object',
+  properties: {
+    ingredients: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          quantity: { type: 'number' },
+          unit: { type: 'string', enum: UNITS },
+          staple: { type: 'boolean' },
+        },
+        required: ['name', 'quantity', 'unit', 'staple'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['ingredients'],
+  additionalProperties: false,
+};
 
 // The exact shape a Generate reply must have. Sent to the API as a
 // structured output ("JSON lock"), so the reply is always valid JSON in this
@@ -94,6 +125,20 @@ function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid }) {
   ].filter(Boolean).join('\n');
 }
 
+// Ingredients prompt v1 (Phase 4). The names are the ones Generate returned,
+// so the List and the meal's detail window always match.
+function ingredientsPrompt(meal, names) {
+  return [
+    'List the ingredients for 1 serving of this meal, with amounts.',
+    `Meal: ${meal.name}. ${meal.description}`,
+    `Use exactly these ingredient names, each once: ${names.join('; ')}.`,
+    'quantity: the amount for 1 serving, as a number. Use 0 only for "to taste".',
+    'unit: one of lb, oz, cup, tbsp, tsp, clove, can, slice, bunch, head, package, pinch, or "" for whole items you count (2 eggs is quantity 2, unit "").',
+    'staple: true for spices, dried herbs, salt, pepper, cooking oils, vinegars and condiments that last a long time. Otherwise false.',
+    'Return JSON only: {"ingredients": [{"name": "", "quantity": 0, "unit": "", "staple": false}]}.',
+  ].join('\n');
+}
+
 // Scan prompt v3, exactly as tested in Phase 0 (docs/phase0-results.md).
 // Only the area word changes. Change it only after re-running the Phase 0 photos.
 function scanPrompt(area) {
@@ -132,6 +177,11 @@ export default {
       if (route === 'POST /api/generate') return await generate(request, env);
       if (route === 'POST /api/period') return await pickMeal(request, env);
       if (route === 'POST /api/period/new') return await newPeriod(request, env);
+      if (route === 'POST /api/ingredients') return await buildIngredients(request, env);
+      if (route === 'POST /api/list/have') return await haveIt(request, env);
+      if (route === 'POST /api/list/buy') return await buyIt(request, env);
+      const keep = url.pathname.match(/^\/api\/period\/(\d+)\/keep$/);
+      if (request.method === 'POST' && keep) return await keepItems(Number(keep[1]), request, env);
       const dislike = url.pathname.match(/^\/api\/dislikes\/(\d+)$/);
       if (request.method === 'DELETE' && dislike) return await removeDislike(Number(dislike[1]), env);
       const period = url.pathname.match(/^\/api\/period\/(\d+)$/);
@@ -217,8 +267,7 @@ async function removeItem(id, env) {
 // Save what the user confirmed from a scan. A scan adds to what is already
 // on hand (change C1, replacing the old "rescan replaces" rule 3): an item
 // already in that area is not added again, it just takes the newer amount.
-// Nothing is removed here; items leave only through Remove (or cooking,
-// Phase 4). All statements run as one D1 batch, which is one transaction:
+// Nothing is removed here; items leave only through Remove or cooking. All statements run as one D1 batch, which is one transaction:
 // if any part fails, nothing changes.
 async function confirmScan(request, env) {
   const body = await readJson(request);
@@ -403,8 +452,8 @@ async function callModel(env, content, maxTokens, options = {}) {
 // ---------------------------------------------------------------------------
 
 async function loadState(env) {
-  const [items, settings, dislikes, ideas, period] = await Promise.all([
-    listInventory(env), getSettings(env), listDislikes(env), listIdeaSets(env), listPeriod(env),
+  const [items, settings, dislikes, ideas, period, marks] = await Promise.all([
+    listInventory(env), getSettings(env), listDislikes(env), listIdeaSets(env), listPeriod(env), listMarks(env),
   ]);
   return {
     items,
@@ -412,6 +461,7 @@ async function loadState(env) {
     dislikes,
     ideas,
     period,
+    marks,
     cooldownUntil: cooldownUntil(settings),
   };
 }
@@ -491,13 +541,27 @@ function mealFromRow(row) {
     main_ingredients: JSON.parse(row.main_ingredients),
     items_used: JSON.parse(row.items_used),
     items_missing: JSON.parse(row.items_missing),
+    ingredients: row.ingredients ? JSON.parse(row.ingredients) : null,   // Phase 4; null until built
   };
+}
+
+// Every ingredient name of a meal, once each (any capitalization).
+function mealNames(meal) {
+  const seen = new Set();
+  return [...meal.items_used, ...meal.items_missing].filter(n => {
+    const k = n.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 async function getMeals(env, ids) {
   if (!ids.length) return [];
   const { results } = await env.DB
-    .prepare(`SELECT * FROM meals WHERE id IN (${ids.map(() => '?').join(',')})`)
+    .prepare(`SELECT meals.*, meal_ingredients.items AS ingredients FROM meals
+              LEFT JOIN meal_ingredients ON meal_ingredients.meal_id = meals.id
+              WHERE meals.id IN (${ids.map(() => '?').join(',')})`)
     .bind(...ids).all();
   const byId = new Map(results.map(r => [r.id, mealFromRow(r)]));
   return ids.map(id => byId.get(id)).filter(Boolean);
@@ -670,27 +734,90 @@ async function pickMeal(request, env) {
 async function unpickMeal(id, env) {
   const row = await env.DB.prepare('SELECT meal_id FROM period_meals WHERE id = ?').bind(id).first();
   if (row) {
-    await env.DB.prepare('DELETE FROM period_meals WHERE id = ?').bind(id).run();
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM period_meals WHERE id = ?').bind(id),
+      env.DB.prepare('DELETE FROM cooked_removed WHERE period_meal_id = ?').bind(id),
+    ]);
     log('unpick', { id });
   }
   return reply({ period: await listPeriod(env) });
 }
 
+// Servings and the cooked mark. Cooking changes the kitchen (DESIGN.md
+// on-hand rules 4 and 5):
+//   - Mark cooked removes every kitchen item that matches one of the meal's
+//     ingredients (any area), and records exactly which rows it removed.
+//   - Undo puts those rows back as they were (same id, area and amount).
+// The status change, the kitchen change and the record are one batch, so
+// either all of it is saved or none of it.
 async function updatePeriodMeal(id, request, env) {
   const body = await readJson(request);
+  const row = await env.DB.prepare('SELECT id, meal_id, status FROM period_meals WHERE id = ?').bind(id).first();
+  if (!row) throw new BadRequest('That meal is no longer in the Period.');
   const statements = [];
+  let removed = [];
+  let restored = 0;
   if (body.servings !== undefined) {
     if (!Number.isInteger(body.servings) || body.servings < 1 || body.servings > 12) throw new BadRequest('Servings must be 1 to 12.');
     statements.push(env.DB.prepare('UPDATE period_meals SET servings = ? WHERE id = ?').bind(body.servings, id));
   }
   if (body.status !== undefined) {
     if (!['chosen', 'cooked'].includes(body.status)) throw new BadRequest('Unknown status.');
-    statements.push(env.DB.prepare('UPDATE period_meals SET status = ? WHERE id = ?').bind(body.status, id));
+    if (body.status !== row.status) {
+      statements.push(env.DB.prepare('UPDATE period_meals SET status = ? WHERE id = ?').bind(body.status, id));
+      if (body.status === 'cooked') {
+        const [meal] = await getMeals(env, [row.meal_id]);
+        const names = new Set(mealNames(meal).map(n => n.toLowerCase()));
+        removed = (await listInventory(env)).filter(i => names.has(i.name.toLowerCase()));
+        if (removed.length) {
+          statements.push(env.DB.prepare(`DELETE FROM inventory WHERE id IN (${removed.map(() => '?').join(',')})`)
+            .bind(...removed.map(i => i.id)));
+        }
+        statements.push(env.DB.prepare(`INSERT INTO cooked_removed (period_meal_id, items, cooked) VALUES (?, ?, ?)
+            ON CONFLICT (period_meal_id) DO UPDATE SET items = excluded.items, cooked = excluded.cooked`)
+          .bind(id, JSON.stringify(removed), now()));
+      } else {
+        const record = await env.DB.prepare('SELECT items FROM cooked_removed WHERE period_meal_id = ?').bind(id).first();
+        const items = record ? JSON.parse(record.items) : [];
+        statements.push(...items.map(i => restoreItem(env, i)));
+        statements.push(env.DB.prepare('DELETE FROM cooked_removed WHERE period_meal_id = ?').bind(id));
+        restored = items.length;
+      }
+    }
   }
   if (!statements.length) throw new BadRequest('Nothing to save.');
   await env.DB.batch(statements);
-  log('period_update', { id, servings: body.servings, status: body.status });
-  return reply({ period: await listPeriod(env) });
+  log('period_update', {
+    id, servings: body.servings, status: body.status,
+    removed: removed.map(i => i.name), restored,
+  });
+  return reply({ period: await listPeriod(env), items: await listInventory(env), removed });
+}
+
+// Put a removed kitchen row back exactly as it was. If the same item was
+// added again since (same name and area), that newer row is kept.
+function restoreItem(env, i) {
+  return env.DB.prepare('INSERT OR IGNORE INTO inventory (id, name, area, amount, source, confirmed) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(i.id, i.name, i.area, i.amount, i.source, i.confirmed);
+}
+
+// "Still have any of these?": put back the ticked items cooking removed, and
+// take them out of the record so Undo doesn't add them twice.
+async function keepItems(id, request, env) {
+  const body = await readJson(request);
+  if (!Array.isArray(body.ids) || !body.ids.every(Number.isInteger)) throw new BadRequest('Item list is missing.');
+  const record = await env.DB.prepare('SELECT items FROM cooked_removed WHERE period_meal_id = ?').bind(id).first();
+  if (!record) throw new BadRequest('Nothing to put back for that meal.');
+  const wanted = new Set(body.ids);
+  const items = JSON.parse(record.items);
+  const keep = items.filter(i => wanted.has(i.id));
+  const rest = items.filter(i => !wanted.has(i.id));
+  await env.DB.batch([
+    ...keep.map(i => restoreItem(env, i)),
+    env.DB.prepare('UPDATE cooked_removed SET items = ? WHERE period_meal_id = ?').bind(JSON.stringify(rest), id),
+  ]);
+  log('cooked_keep', { id, kept: keep.map(i => i.name) });
+  return reply({ items: await listInventory(env) });
 }
 
 // Start a new Period: keep only the uncooked meals you chose to carry over,
@@ -705,9 +832,150 @@ async function newPeriod(request, env) {
         env.DB.prepare('UPDATE period_meals SET carried = 1').bind(),
       ]
     : [env.DB.prepare('DELETE FROM period_meals')];
+  // The List's taps and cooking records belong to the old Period.
+  statements.push(env.DB.prepare('DELETE FROM list_marks'));
+  statements.push(env.DB.prepare('DELETE FROM cooked_removed WHERE period_meal_id NOT IN (SELECT id FROM period_meals)'));
   const results = await env.DB.batch(statements);
   log('new_period', { carried: carry.length, removed: results[0].meta.changes });
   return reply({ period: await listPeriod(env) });
+}
+
+// ---------------------------------------------------------------------------
+// Ingredient amounts (Phase 4)
+// ---------------------------------------------------------------------------
+
+// Called by the phone right after a meal is picked. Runs the AI only once per
+// meal: if the amounts are already saved, it returns them. A failure saves
+// nothing; the List then shows that meal's items without amounts.
+async function buildIngredients(request, env) {
+  const body = await readJson(request);
+  if (!Number.isInteger(body.mealId)) throw new BadRequest('Unknown meal.');
+  const [meal] = await getMeals(env, [body.mealId]);
+  if (!meal) throw new BadRequest('Unknown meal.');
+  if (meal.ingredients) return reply({ meal });
+
+  const names = mealNames(meal);
+  const content = [{ type: 'text', text: ingredientsPrompt(meal, names) }];
+  let lastProblem = '';
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let answer;
+    try {
+      answer = await callModel(env, content, 4000, { schema: INGREDIENTS_SCHEMA, noThinking: true });
+    } catch (err) {
+      lastProblem = err.message;
+      log('ingredients_attempt_failed', { meal: meal.name, attempt, problem: lastProblem, seconds: err.seconds });
+      if (!err.retryable) break;
+      continue;
+    }
+    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens, seconds: answer.seconds };
+    const parsed = parseIngredients(answer.text, names);
+    if (!parsed.ok) {
+      lastProblem = parsed.problem;
+      log('ingredients_attempt_failed', { meal: meal.name, attempt, problem: lastProblem, ...usage });
+      continue;
+    }
+    // OR IGNORE: if two requests raced, the first saved answer stays.
+    await env.DB.prepare('INSERT OR IGNORE INTO meal_ingredients (meal_id, items, prompt_version, created) VALUES (?, ?, ?, ?)')
+      .bind(meal.id, JSON.stringify(parsed.items), INGREDIENT_PROMPT_VERSION, now()).run();
+    log('ingredients', {
+      meal: meal.name, attempt, count: parsed.items.length, dropped_extra: parsed.droppedExtra,
+      unknown_amount: parsed.unknownAmount, added_missing: parsed.addedMissing, ...usage,
+    });
+    const [saved] = await getMeals(env, [meal.id]);
+    return reply({ meal: saved });
+  }
+  return reply({ error: "Couldn't get amounts for this meal. Its items are on the List without amounts." }, 502);
+}
+
+// Check the model's ingredient list. Controls, in code:
+//   - Only the meal's own ingredient names are kept (any capitalization),
+//     each once. Anything else is dropped, so the AI can't add an item.
+//   - A name the AI left out is added with no amount, so it still reaches
+//     the List (R11: when unsure, keep it on the list).
+//   - An amount that isn't a sensible number, or a unit not on the list,
+//     becomes "amount unknown" (quantity 0) rather than a guess.
+function parseIngredients(text, names) {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return { ok: false, problem: 'no JSON in reply' };
+  let data;
+  try { data = JSON.parse(text.slice(start, end + 1)); } catch { return { ok: false, problem: 'reply was not valid JSON' }; }
+  if (!data || !Array.isArray(data.ingredients)) return { ok: false, problem: 'ingredients list missing' };
+
+  const wanted = new Map(names.map(n => [n.toLowerCase(), n]));
+  const got = new Map();
+  let droppedExtra = 0;
+  let unknownAmount = 0;
+  for (const raw of data.ingredients.slice(0, 60)) {
+    const name = raw && typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ') : '';
+    const real = wanted.get(name.toLowerCase());
+    if (!real || got.has(real.toLowerCase())) { droppedExtra++; continue; }
+    let quantity = Number(raw.quantity);
+    let unit = typeof raw.unit === 'string' ? raw.unit.trim().toLowerCase() : null;
+    if (!Number.isFinite(quantity) || quantity < 0 || quantity > MAX_QUANTITY || !UNITS.includes(unit)) {
+      quantity = 0;
+      unit = '';
+      unknownAmount++;
+    }
+    got.set(real.toLowerCase(), { name: real, quantity, unit, staple: raw.staple === true });
+  }
+  if (!got.size) return { ok: false, problem: 'no usable ingredients in reply' };
+  let addedMissing = 0;
+  const items = names.map(n => {
+    const item = got.get(n.toLowerCase());
+    if (item) return item;
+    addedMissing++;
+    return { name: n, quantity: 0, unit: '', staple: false };
+  });
+  return { ok: true, items, droppedExtra, unknownAmount, addedMissing };
+}
+
+// ---------------------------------------------------------------------------
+// List taps (Phase 4)
+// ---------------------------------------------------------------------------
+
+async function listMarks(env) {
+  const { results } = await env.DB.prepare('SELECT name, mark FROM list_marks ORDER BY name').all();
+  return results;
+}
+
+function putMark(env, name, mark) {
+  return env.DB.prepare(`INSERT INTO list_marks (name, mark, added) VALUES (?, ?, ?)
+      ON CONFLICT (name) DO UPDATE SET mark = excluded.mark, added = excluded.added`)
+    .bind(name, mark, now());
+}
+
+// "Have it": you're telling the app you have this item, so it also goes into
+// the kitchen in the area you chose, as "enough" (on-hand rule 1: a manual
+// add counts). If it's already in that area, it becomes "enough".
+async function haveIt(request, env) {
+  const body = await readJson(request);
+  const name = cleanName(body.name);
+  if (!name) throw new BadRequest('Item name is missing or too long.');
+  if (!AREAS.includes(body.area)) throw new BadRequest('Unknown area.');
+  const when = now();
+  const results = await env.DB.batch([
+    env.DB.prepare("UPDATE inventory SET amount = 'enough', confirmed = ? WHERE area = ? AND name = ? COLLATE NOCASE")
+      .bind(when, body.area, name),
+    env.DB.prepare(`INSERT INTO inventory (name, area, amount, source, confirmed)
+        SELECT ?, ?, 'enough', 'manual', ?
+        WHERE NOT EXISTS (SELECT 1 FROM inventory WHERE area = ? AND name = ? COLLATE NOCASE)`)
+      .bind(name, body.area, when, body.area, name),
+    putMark(env, name, 'have'),
+  ]);
+  log('have_it', { name, area: body.area, updated: results[0].meta.changes, added: results[1].meta.changes });
+  return reply({ items: await listInventory(env), marks: await listMarks(env) });
+}
+
+// "Buy it": keep this item on the buy list even though the kitchen has it.
+// The kitchen itself is not changed.
+async function buyIt(request, env) {
+  const body = await readJson(request);
+  const name = cleanName(body.name);
+  if (!name) throw new BadRequest('Item name is missing or too long.');
+  await putMark(env, name, 'buy').run();
+  log('buy_it', { name });
+  return reply({ marks: await listMarks(env) });
 }
 
 // ---------------------------------------------------------------------------
