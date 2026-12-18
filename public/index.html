@@ -125,6 +125,23 @@
     .seg button[data-area=fridge] { --tint: #e3f0fb; --strong: #8dbce6; }
     .seg button[data-area=freezer] { --tint: #ebe8fb; --strong: #aa9feb; }
     .seg button[data-area=pantry] { --tint: #fbf0de; --strong: #e2b56d; }
+    /* C14: Family / Just me, and C13 labels on Cook. Labels use the selected-button colors. */
+    .seg button[data-mode=just_me] { --tint: #e0ecff; --strong: #8fb3ea; }
+    .seg button[data-mode=family] { --tint: #ffe1dc; --strong: #ef9f92; }
+    .seg button[data-mode] { background: var(--tint); border-color: var(--strong); color: var(--text); }
+    .seg button[data-mode][aria-pressed=true] { background: var(--strong); color: #1d1d1b; border-color: var(--strong); font-weight: 700; }
+    .tag { display: inline-flex; border-radius: 999px; overflow: hidden; font-size: 13px; font-weight: 600; vertical-align: middle; margin-right: 4px; }
+    .tag > span { padding: 1px 8px; color: #2a2a2a; }
+    .tag-Breakfast { background: #f5cd4f; }
+    .tag-Lunch { background: #86c972; }
+    .tag-Dinner { background: #a495ea; }
+    .tag-just_me { background: #8fb3ea; }
+    .tag-family { background: #ef9f92; }
+    .meal-tag { margin: 4px 0 2px; }
+    .summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+    .summary .tag { font-size: 15px; margin: 0; }
+    .settings-mode label { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+    .settings-mode select, .settings-mode input { width: 50%; }
     .seg button[data-type], .seg button[data-area] { background: var(--tint); border-color: var(--strong); color: var(--text); }
     .seg button[data-type][aria-pressed=true], .seg button[data-area][aria-pressed=true] { background: var(--strong); border-color: var(--strong); color: #1d1d1b; font-weight: 700; }
     button.generate {

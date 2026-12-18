@@ -30,7 +30,13 @@ const MAX_ITEMS = 100;                     // items per scan or confirm
 const MAX_UNKNOWN = 30;                    // "could not identify" entries
 const MAX_IMAGE_CHARS = 5 * 1024 * 1024;   // base64 text; the phone sends far less
 
-const DIETS = ['Keto', 'Low-carb', 'No Diet'];
+// PR 6 (C14): ideas are for "Just me" or "Family" (me and 4 kids, 5 to 15).
+// Each mode has its own diets, and no diet is in both, so a diet also tells
+// which mode an idea set belongs to.
+const MODES = ['just_me', 'family'];
+const MODE_DIETS = { just_me: ['Keto', 'Low-carb', 'No Diet'], family: ['Healthy', 'No preference'] };
+const DIETS = [...MODE_DIETS.just_me, ...MODE_DIETS.family];
+const START_MODES = ['last', 'just_me', 'family'];   // Settings: which mode Ideas opens on
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
 const IDEAS_SHOWN = 6;                     // ideas per Generate, all new each time (C3)
 const EXTRA_IDEAS = 2;                     // asked for on top, in case dislikes remove some
@@ -97,24 +103,35 @@ const MEALS_SCHEMA = {
   required: ['meals'],
   additionalProperties: false,
 };
-const DEFAULT_SETTINGS = { diet: 'Keto', servings: '2' };
+const DEFAULT_SETTINGS = { diet: 'Keto', servings: '2', family_diet: 'Healthy', family_servings: '5', start_mode: 'last', last_mode: 'just_me' };
 
 // Diet presets (docs/phase0-results.md). One at a time.
 const DIET_RULES = {
   'Keto': 'Diet: Keto. Very low carb, high fat. No grains, rice, pasta, bread, beans, potatoes or added sugar.',
   'Low-carb': 'Diet: Low-carb. Small portions of whole grains or beans are fine. No sugary foods, and no meals built around refined starches.',
   'No Diet': 'Diet: none. Favor meals built around a hearty carb base, such as rice, pasta, bread, potatoes, tortillas or beans, alongside the protein.',
+  // Family presets (PR 6). No Keto or Low-carb limits for the kids.
+  'Healthy': 'Diet: healthy. Balanced, wholesome meals with no Keto or Low-carb limits; whole grains, potatoes and fruit are fine.',
+  'No preference': 'Diet: no preference, no health rule at all. Fun food kids love is welcome: pizza, hamburgers, hot dogs, mac and cheese, chips, soda, sweet or carb-heavy meals.',
 };
 
 // Meal prompt v3 = v2 (accepted in Phase 0) plus: the 2 main ingredients for
 // each card, your optional hint, and a "don't repeat" list so new ideas are new.
-const MEAL_PROMPT_VERSION = 'v5';
-function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid, planned }) {
+// v6 (PR 6, C14): Family mode. Just me is word for word v5.
+const MEAL_PROMPT_VERSION = 'v6';
+function mealPrompt({ count, mode, mealType, diet, dislikes, items, hint, avoid, planned }) {
+  const family = mode === 'family';
   return [
     `Suggest ${count} ${mealType} ideas.`,
+    family ? 'I am cooking for my family: me and 4 kids, ages 5 to 15. Every idea must be kid-friendly.' : '',
     `${DIET_RULES[diet]} Never use: ${dislikes.length ? dislikes.join(', ') : 'nothing'}.`,
-    'Cuisine: mostly Italian, American and Mexican. Only occasionally other European or Asian dishes.',
-    'Each idea must be a complete meal, not a side dish: a solid protein, a source of healthy fat, and a source of fiber (vegetables or legumes), and it must fit the diet.',
+    family
+      ? 'Cuisine: everyday American home cooking only, including American favorites like spaghetti and tacos. No other cuisines. Seafood only rarely.'
+      : 'Cuisine: mostly Italian, American and Mexican. Only occasionally other European or Asian dishes.',
+    // "No preference" drops the complete-meal rule: pizza night is allowed.
+    diet === 'No preference'
+      ? 'Each idea must be a real meal, not just a side dish or a snack.'
+      : 'Each idea must be a complete meal, not a side dish: a solid protein, a source of healthy fat, and a source of fiber (vegetables or legumes), and it must fit the diet.',
     "Choose the best meals first. Then prefer ones that can use some of these items I have, where they fit naturally. Never force an item in. A meal may need several items I don't have.",
     `Items I have: ${items.length ? items.join(', ') : 'none'}.`,
     // v5 (Phase 5 C10): variety against the meals already on Cook. Kitchen
@@ -174,6 +191,7 @@ export default {
     }
 
     try {
+      await upgradeMealsTable(env);
       if (route === 'GET /api/state') return reply(await loadState(env));
       if (route === 'GET /api/inventory') return reply({ items: await listInventory(env) });
       if (route === 'PUT /api/settings') return await saveSettings(request, env);
@@ -247,6 +265,54 @@ async function listInventory(env) {
 // change are converted the first time the app loads after the update:
 // unsure becomes on hand (it was confirmed), low is removed. Every name is
 // logged, so there is a record of what changed. Later loads find nothing.
+// PR 6 (C14): the meals table gains a mode column (Just me or Family) and
+// the two Family diets. SQLite can't change a column rule in place, so the
+// table is rebuilt once: copy the rows aside, drop it, create it with the new
+// rules (the same text as schema.sql), copy the rows back as "Just me".
+// It runs as one D1 batch, which is one transaction: if any step fails,
+// nothing changes. Foreign-key checks wait until the end of that transaction
+// (PRAGMA defer_foreign_keys), when every Cook and amounts row points at its
+// meal again. Checked once per Worker start; logged with row counts.
+const MEALS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS meals (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  name             TEXT NOT NULL,
+  description      TEXT NOT NULL,
+  mode             TEXT NOT NULL DEFAULT 'just_me' CHECK (mode IN ('just_me', 'family')),
+  meal_type        TEXT NOT NULL CHECK (meal_type IN ('Breakfast', 'Lunch', 'Dinner')),
+  diet             TEXT NOT NULL CHECK (diet IN ('Keto', 'Low-carb', 'No Diet', 'Healthy', 'No preference')),
+  main_ingredients TEXT NOT NULL,
+  items_used       TEXT NOT NULL,
+  items_missing    TEXT NOT NULL,
+  prompt_version   TEXT NOT NULL,
+  created          TEXT NOT NULL,
+  CHECK ((mode = 'family') = (diet IN ('Healthy', 'No preference')))
+)`;
+const MEAL_COLUMNS = 'id, name, description, meal_type, diet, main_ingredients, items_used, items_missing, prompt_version, created';
+let mealsUpgraded = false;
+
+async function upgradeMealsTable(env) {
+  if (mealsUpgraded) return;
+  const table = await env.DB.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'meals'").first();
+  if (!table) throw new Error('The meals table is missing. Run schema.sql first.');
+  if (!table.sql.includes("'family'")) {
+    const count = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM meals').first()).n;
+    const before = await count();
+    await env.DB.batch([
+      env.DB.prepare('PRAGMA defer_foreign_keys = true'),
+      env.DB.prepare('DROP TABLE IF EXISTS meals_before_pr6'),
+      env.DB.prepare(`CREATE TABLE meals_before_pr6 AS SELECT ${MEAL_COLUMNS} FROM meals`),
+      env.DB.prepare('DROP TABLE meals'),
+      env.DB.prepare(MEALS_TABLE_SQL),
+      env.DB.prepare(`INSERT INTO meals (${MEAL_COLUMNS}, mode) SELECT ${MEAL_COLUMNS}, 'just_me' FROM meals_before_pr6`),
+      env.DB.prepare('DROP TABLE meals_before_pr6'),
+    ]);
+    const after = await count();
+    log('meals_upgrade', { rows_before: before, rows_after: after });
+    if (after !== before) throw new Error(`meals upgrade: ${before} rows before, ${after} after`);
+  }
+  mealsUpgraded = true;
+}
+
 async function settleOldAmounts(env) {
   const { results } = await env.DB.prepare("SELECT id, name, area, amount FROM inventory WHERE amount != 'enough'").all();
   if (!results.length) return;
@@ -526,7 +592,7 @@ async function loadState(env) {
   ]);
   return {
     items,
-    settings: { diet: settings.diet, servings: Number(settings.servings) },
+    settings: publicSettings(settings),
     dislikes,
     ideas,
     period,
@@ -551,22 +617,40 @@ function putSetting(env, key, value) {
     .bind(key, String(value));
 }
 
+// What the phone gets. Servings are numbers; the rest are names.
+function publicSettings(s) {
+  return {
+    diet: s.diet, servings: Number(s.servings),
+    family_diet: s.family_diet, family_servings: Number(s.family_servings),
+    start_mode: s.start_mode, last_mode: s.last_mode,
+  };
+}
+
+// Each setting the phone may change, with its check. Anything else is refused.
+const SETTING_RULES = {
+  diet: v => MODE_DIETS.just_me.includes(v) || 'Unknown diet.',
+  family_diet: v => MODE_DIETS.family.includes(v) || 'Unknown Family diet.',
+  servings: v => (Number.isInteger(v) && v >= 1 && v <= 12) || 'Servings must be 1 to 12.',
+  family_servings: v => (Number.isInteger(v) && v >= 1 && v <= 12) || 'Servings must be 1 to 12.',
+  start_mode: v => START_MODES.includes(v) || 'Unknown starting mode.',
+  last_mode: v => MODES.includes(v) || 'Unknown mode.',
+};
+
 async function saveSettings(request, env) {
   const body = await readJson(request);
-  const statements = [];
-  if (body.diet !== undefined) {
-    if (!DIETS.includes(body.diet)) throw new BadRequest('Unknown diet.');
-    statements.push(putSetting(env, 'diet', body.diet));
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequest('Nothing to save.');
+  const changes = {};
+  for (const [key, value] of Object.entries(body)) {
+    const rule = SETTING_RULES[key];
+    if (!rule) throw new BadRequest(`Unknown setting: ${String(key).slice(0, 30)}.`);
+    const ok = rule(value);
+    if (ok !== true) throw new BadRequest(ok);
+    changes[key] = value;
   }
-  if (body.servings !== undefined) {
-    if (!Number.isInteger(body.servings) || body.servings < 1 || body.servings > 12) throw new BadRequest('Servings must be 1 to 12.');
-    statements.push(putSetting(env, 'servings', body.servings));
-  }
-  if (!statements.length) throw new BadRequest('Nothing to save.');
-  await env.DB.batch(statements);
-  log('settings', { diet: body.diet, servings: body.servings });
-  const settings = await getSettings(env);
-  return reply({ settings: { diet: settings.diet, servings: Number(settings.servings) } });
+  if (!Object.keys(changes).length) throw new BadRequest('Nothing to save.');
+  await env.DB.batch(Object.entries(changes).map(([key, value]) => putSetting(env, key, value)));
+  log('settings', changes);
+  return reply({ settings: publicSettings(await getSettings(env)) });
 }
 
 async function listDislikes(env) {
@@ -606,7 +690,7 @@ async function removeDislike(id, env) {
 
 function mealFromRow(row) {
   return {
-    id: row.id, name: row.name, description: row.description, meal_type: row.meal_type, diet: row.diet,
+    id: row.id, name: row.name, description: row.description, mode: row.mode, meal_type: row.meal_type, diet: row.diet,
     main_ingredients: JSON.parse(row.main_ingredients),
     items_used: JSON.parse(row.items_used),
     items_missing: JSON.parse(row.items_missing),
@@ -654,7 +738,8 @@ function cooldownUntil(settings) {
 async function generate(request, env) {
   const body = await readJson(request);
   if (!MEAL_TYPES.includes(body.mealType)) throw new BadRequest('Unknown meal type.');
-  if (!DIETS.includes(body.diet)) throw new BadRequest('Unknown diet.');
+  if (!MODES.includes(body.mode)) throw new BadRequest('Unknown mode.');
+  if (!MODE_DIETS[body.mode].includes(body.diet)) throw new BadRequest('That diet is not one of this mode\'s diets.');
   const hint = typeof body.hint === 'string' ? body.hint.trim().replace(/\s+/g, ' ').slice(0, MAX_HINT) : '';
   const need = IDEAS_SHOWN;
 
@@ -682,7 +767,7 @@ async function generate(request, env) {
     .bind(body.diet, body.mealType, AVOID_LIMIT).all();
   const avoid = [...new Set([...pastRows.map(r => r.name), ...plannedMeals.map(m => m.name)])];
 
-  const prompt = mealPrompt({ count: need + EXTRA_IDEAS, mealType: body.mealType, diet: body.diet, dislikes, items, hint, avoid, planned });
+  const prompt = mealPrompt({ count: need + EXTRA_IDEAS, mode: body.mode, mealType: body.mealType, diet: body.diet, dislikes, items, hint, avoid, planned });
   const content = [{ type: 'text', text: prompt }];
 
   let lastProblem = '';
@@ -706,9 +791,9 @@ async function generate(request, env) {
     const fresh = parsed.meals.slice(0, need);
     // Save the new meals and the new idea set in one all-or-nothing batch.
     const inserts = fresh.map(m => env.DB
-      .prepare(`INSERT INTO meals (name, description, meal_type, diet, main_ingredients, items_used, items_missing, prompt_version, created)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-      .bind(m.name, m.description, body.mealType, body.diet, JSON.stringify(m.main_ingredients),
+      .prepare(`INSERT INTO meals (name, description, mode, meal_type, diet, main_ingredients, items_used, items_missing, prompt_version, created)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+      .bind(m.name, m.description, body.mode, body.mealType, body.diet, JSON.stringify(m.main_ingredients),
         JSON.stringify(m.items_used), JSON.stringify(m.items_missing), MEAL_PROMPT_VERSION, startedAt));
     const results = inserts.length ? await env.DB.batch(inserts) : [];
     const ids = results.map(r => r.results[0].id);
@@ -716,7 +801,7 @@ async function generate(request, env) {
         ON CONFLICT (diet, meal_type) DO UPDATE SET meal_ids = excluded.meal_ids`)
       .bind(body.diet, body.mealType, JSON.stringify(ids)).run();
     log('generate', {
-      meal_type: body.mealType, diet: body.diet, hint: Boolean(hint), attempt,
+      mode: body.mode, meal_type: body.mealType, diet: body.diet, hint: Boolean(hint), attempt, prompt_version: MEAL_PROMPT_VERSION,
       returned: parsed.returned, added: fresh.length,
       dropped_dislike: parsed.droppedDislike, dropped_repeat: parsed.droppedRepeat, dropped_invalid: parsed.droppedInvalid,
       moved_to_missing: parsed.movedToMissing, ...usage,

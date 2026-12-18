@@ -68,6 +68,8 @@ Return JSON only, with each meal on its own line: {"meals": [{"name": "", "descr
 | Keto | Diet: Keto. Very low carb, high fat. No grains, rice, pasta, bread, beans, potatoes or added sugar. |
 | Low-carb | Diet: Low-carb. Small portions of whole grains or beans are fine. No sugary foods, and no meals built around refined starches. |
 | No Diet | Diet: none. Favor meals built around a hearty carb base, such as rice, pasta, bread, potatoes, tortillas or beans, alongside the protein. |
+| Healthy (Family, PR 6) | Diet: healthy. Balanced, wholesome meals with no Keto or Low-carb limits; whole grains, potatoes and fruit are fine. |
+| No preference (Family, PR 6) | Diet: no preference, no health rule at all. Fun food kids love is welcome: pizza, hamburgers, hot dogs, mac and cheese, chips, soda, sweet or carb-heavy meals. |
 
 - **v3 (Phase 3, Dec 17, 2026; first tested live by John):** v2 plus the 2 main ingredients for each card, the optional hint, and a "don't repeat" list. The app asks for 6 + 2 spare ideas. Text in `worker.js`, `mealPrompt()`.
 
@@ -92,6 +94,9 @@ Name every ingredient the way a grocery store sells it, never by a dish name: "s
 ```
 
 Since Dec 17, 2026, Generate sends this prompt with the model's thinking step turned off and the reply locked to the meal JSON shape (structured outputs). The prompt text is unchanged.
+
+- **v5 (Phase 5 C10, Dec 18, 2026):** v4 plus the meals already on Cook, with "make every new idea a clearly different dish"; Kitchen items those meals use are left out of "Items I have".
+- **v6 (PR 6 C14, Dec 18, 2026; not yet run live):** Just me is word for word v5. Family adds "me and 4 kids, ages 5 to 15, kid-friendly", replaces the cuisine line with everyday American only (spaghetti and tacos count, seafood rarely), and uses the Healthy or No preference rule above. No preference also swaps the complete-meal line for "a real meal, not just a side dish or a snack". To check live (DESIGN.md, Tests that matter): Generate a Dinner set in Just me, Family Healthy and Family No preference, and judge them.
 
 ## Ingredients prompt
 
