@@ -12,7 +12,7 @@ Build a personal iPhone web app that turns photos of my fridge and pantry into m
 
 **Context**
 
-- One user: me.
+- One user: me. I cook "Just me" on most weeknights and "Family" (me and 4 kids, ages 5 to 15) on most weekends, and switch between them by hand. The app does not track days (PR 6).
 - Walmart pickup every 2 weeks, sometimes weekly when I want fresh ingredients.
 - I build my list in the Walmart app today and will keep doing that.
 - I am a hobbyist developer using Python or JavaScript/TypeScript, on small projects.
@@ -59,10 +59,10 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 | Screen | What it does |
 | --- | --- |
 | Kitchen | On Hand first (grouped by Fridge, Freezer, Pantry, then by source, A to Z). Each area has its own light color, a centered name with +/− to show or hide its items (remembered on the phone), and a Clear All button on the right (asks to confirm); Collapse All sits at the top. Items have no enough / low / unsure tags. Tapping an item sets, changes or clears an optional amount: a number and a unit (lb, oz, cup, tbsp, tsp, clove, can, slice, bunch, head, package, pinch, or count). Then manual add with a location choice (skipped with no message if that name is already in any area), then "Upload photo of items on hand". The confirm step is its own full screen that only Cancel or Confirm leaves |
-| Ideas | Meal type (Breakfast, Lunch, Dinner, each its own color), diet dropdown (its own color) beside the hint, Generate New Ideas (with gears), pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients on a full screen |
+| Ideas | A Family / Just me toggle, meal type (Breakfast, Lunch, Dinner, each its own color), diet dropdown (its own color; its choices follow the toggle) beside the hint, Generate New Ideas (with gears), pick, servings. Cards show 2 main ingredients and the missing count; tapping a card opens all ingredients on a full screen |
 | List | Shopping list, "Have it", Items on Hand with "Buy it", copy. A "check" line shows both Have it and Buy it; Buy it removes the check until a new Period |
-| Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients screen as Ideas |
-| Settings (☰ menu) | Default diet (the same dropdown as Ideas), dislikes, default servings |
+| Cook | The Current Period: picked meals with servings, each labeled Family or Just me (beside the C13 meal-type label), mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients screen as Ideas |
+| Settings (☰ menu) | Default diet (the same dropdown as Ideas), dislikes, default servings for Just me (2) and Family (5), and which mode Ideas starts on: Last used (the default), Just me or Family |
 
 **Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks on a full screen which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
 
@@ -84,7 +84,7 @@ The iPhone talks only to my own small backend, which holds the API key and calls
 | AI call | Input | Output (structured JSON) |
 | --- | --- | --- |
 | Scan photos (prompt v3) | One photo per call, area (fridge, freezer or pantry) | Item name, amount (enough, low, unsure), confidence. JSON shape is asked for in the prompt and checked in code, not locked with structured outputs |
-| Suggest meals (prompt v5) | Meal type, items on hand that no uncooked Cook meal already uses, the Cook meals with their 2 main ingredients (new ideas must be clearly different dishes; the same protein is fine), diet, dislikes, hint, recent and Cook meal names | Meal name, short description, 2 main ingredients, items used, items missing. Ingredients are named the way a grocery store sells them ("spaghetti pasta", not "spaghetti") |
+| Suggest meals (prompt v5; v6 in PR 6 adds Family / Just me) | Mode (Family or Just me), meal type, items on hand that no uncooked Cook meal already uses, the Cook meals with their 2 main ingredients (new ideas must be clearly different dishes; the same protein is fine), diet, dislikes, hint, recent and Cook meal names | Meal name, short description, 2 main ingredients, items used, items missing. Ingredients are named the way a grocery store sells them ("spaghetti pasta", not "spaghetti") |
 | Build ingredients (prompt ingredients-v1) | One picked meal: name, description and the exact ingredient names Generate returned | For 1 serving: quantity and unit (from a fixed unit list) per ingredient, and a staple flag (spices, oils, condiments) |
 
 Plain code scales servings, merges duplicate ingredients, subtracts on-hand items, applies cooked meals and saves everything. Mismatched units stay as separate lines. Ingredients are generated only for chosen meals, once per meal, which saves tokens. Amounts always round up: counted items to whole numbers, cups and spoons to 1/4 or 1/3 steps, lb and oz to 2 decimals. The List shows recipe amounts, not store package sizes. Copy List writes one line per item as `name (amount)`, name first for Walmart's search.
@@ -93,12 +93,12 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 
 | Table | Key fields |
 | --- | --- |
-| `settings` | diet, default servings, and when Generate last called the AI (for the 30-second wait). Dislikes have their own table |
+| `settings` | diet, default servings (Just me; Family has its own, 5), the mode Ideas starts on and the last mode used, and when Generate last called the AI (for the 30-second wait). Dislikes have their own table |
 | `inventory` | name, area (fridge, freezer, pantry), amount (always "enough" since Phase 5 C12; old low rows were removed and unsure rows became on hand, logged as `amount_cleanup`), source (photo or manual), confirmed time (UTC). One row per name per area |
 | `inventory_qty` | optional typed amount for a Kitchen row: quantity (above 0, up to 1000) and unit. Photos never set it; a re-scan keeps it |
 | `dislikes` | name (1 to 40 characters, unique in any capitalization) |
-| `meals` | every idea shown: name, description, meal type, diet, main ingredients, items used, items missing, prompt version |
-| `idea_sets` | the last ideas shown for each diet and meal type |
+| `meals` | every idea shown: name, description, mode (Family or Just me, from PR 6), meal type, diet, main ingredients, items used, items missing, prompt version |
+| `idea_sets` | the last ideas shown for each mode, diet and meal type |
 | `period_meals` | the Current Period: meal, servings, status (chosen or cooked), carried over |
 | `meal_ingredients` | per meal, built once: 1-serving quantity, unit and staple flag for each ingredient, prompt version |
 | `list_marks` | "Have it" and "Buy it" taps (Buy it also removes a "check"), cleared by a new Period |
@@ -106,7 +106,14 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 
 The shopping list itself is not stored: it is worked out from the Current Period, the kitchen and the List taps each time.
 
-**Diet presets** are short text rules sent with each request: Keto, Low-carb, No Diet. One preset at a time. No Diet favors meals built around a carb base. The rule text is in `docs/phase0-results.md`. Adding a preset means adding one entry. Any carb figures from AI are estimates.
+**Family / Just me (PR 6).** A toggle on Ideas picks who the ideas are for. Just me works as before: my diet preset (Keto, Low-carb, No Diet), the current cuisine mix, and my default servings (2). Family has its own two presets, shown in the same dropdown when the toggle is on Family:
+
+- **Healthy:** kid-friendly complete meals (protein, healthy fat, vegetables), no Keto or Low-carb limits.
+- **No preference:** anything kids like, with no health rule at all: pizza, hamburgers, chips, pop, sweet or carb-heavy meals. The complete-meal rule does not apply here.
+
+Family ideas are American everyday dishes (spaghetti and tacos count), with no other cuisines, and seafood only rarely. Family meals default to 5 servings. My dislikes apply in both modes. Saved ideas, the "don't repeat" list and switching never generating all work per mode, diet and meal type. The C10 spoken-for rule covers Cook meals of both modes, since they share one Kitchen and one List.
+
+**Diet presets** are short text rules sent with each request: Keto, Low-carb, No Diet for Just me; Healthy and No preference for Family. One preset at a time. No Diet favors meals built around a carb base. The rule text is in `docs/phase0-results.md`. Adding a preset means adding one entry. Any carb figures from AI are estimates.
 
 ## Rules, errors and security
 
@@ -155,12 +162,13 @@ Test the riskiest part, reading my photos, before building any screens.
 | 2. Kitchen scan | Backend, passcode, database, photo scan. Ideas, List and Cook stay on fake data, and marking a meal cooked doesn't change the saved kitchen yet | Confirmed items survive closing the app |
 | 3. Meals | Settings (diet, dislikes list, servings), meal options with meal prompt v3 (v4 since Phase 4), new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown. Marking cooked saves the mark but doesn't change the saved kitchen yet | Options respect diet and dislikes |
 | 4. List and cooked | Amounts per picked meal (one AI call, saved), merged and rounded on the List, saved "Have it" (adds to the kitchen) and "Buy it", copy as `name (amount)`, mark cooked changes the kitchen with Undo | One real pickup planned end to end |
-| 5. Trial | Use it for 2 pickups. Look-and-feel changes from the trial are built here too (Phase 5 C1, C2, C4 to C8 and C10 to C12 in the Change log); bigger ideas go to Ideas for later | I decide whether it is worth paying for |
+| 5. Trial | Use it for 2 pickups. Pickup 1 waits until PR 6 (Family / Just me and C13) is tested, because the current ideas don't fit the family. Look-and-feel changes from the trial are built here too (Phase 5 C1, C2, C4 to C8 and C10 to C12 in the Change log); bigger ideas go to Ideas for later | I decide whether it is worth paying for |
 
 **Tests that matter**
 
 - Same 10 photos through each candidate model: count missed items and invented items. Invented items are the worse error.
 - A disliked food never appears in a meal's ingredients, including in sauces.
+- Meal prompt v6: run the Phase 0 meal test for Just me (ideas should match v5) and for Family with both presets (American, kid-friendly, rarely seafood; No preference allows pizza and similar). Scanning is unchanged, so the photos don't need a re-run.
 - A Kitchen item shared by 2 or more meals, with no typed amount, stays on the shopping list with "check". A typed amount that falls short keeps it on the list.
 - Two meals sharing an ingredient produce one correct total.
 - Changing servings from 2 to 4 doubles quantities.
@@ -240,6 +248,7 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 5 | C10 | Meal prompt v5: new ideas are clearly different dishes from the meals on Cook (same protein is fine), and Kitchen items those meals use count as spoken for. They stay in the Kitchen until cooked |
 | 5 | C11 | Ideas: the diet buttons become one dropdown; the colored meal-type buttons stay |
 | 5 | C12 | Kitchen: no enough / low / unsure (low counts as none), optional typed amount per item. List: typed amounts are compared with what meals need; a shared item with no amount gets "check", and Buy it removes it. Supersedes C7's amount colors (orange and yellow remain only on the scan-review hints) |
+| PR 6 | C14 (planned) | Family / Just me: Toggle on Ideas; Family presets Healthy and No preference; American only, rarely seafood, 5 servings; Settings picks the starting mode (Last used by default); Cook label; meal prompt v6. Pickup 1 waits for it |
 
 ## Open decisions
 
