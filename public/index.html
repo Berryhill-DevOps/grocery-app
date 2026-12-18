@@ -21,6 +21,9 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
+      /* Stop iPhone enlarging text when the phone is turned sideways. */
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
       font: 17px/1.4 -apple-system, system-ui, sans-serif;
       color: var(--text);
       background: var(--bg);
@@ -40,7 +43,7 @@
     .muted { color: var(--muted); font-size: 15px; }
     .check { color: var(--warn); font-size: 14px; font-weight: 600; }
     .fake { background: #fff6d6; border: 1px solid #ecd98a; border-radius: 8px; padding: 6px 10px; font-size: 14px; margin: 8px 0; }
-    button, select, input[type=text], input[type=number], textarea {
+    button, select, input[type=text], input[type=password], input[type=number], textarea {
       font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: 10px 12px; background: #fff; color: var(--text);
     }
     /* touch-action: manipulation stops double-tap zoom on fast taps (like "+"); pinch-zoom still works. */
@@ -50,13 +53,14 @@
     .buttons { display: flex; gap: 8px; }
     .buttons button { flex: 1; }
     .card.tap { cursor: pointer; }
+    body.reviewing nav { display: none; }
     .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-end; z-index: 30; }
     .sheet { background: var(--bg); width: 100%; max-height: 85vh; overflow-y: auto; border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
     .sheet h3 { margin: 0 0 8px; }
     label.row { margin: 6px 0; }
     button.small { min-height: 36px; padding: 6px 10px; font-size: 15px; }
     input[type=checkbox] { width: 24px; height: 24px; }
-    input[type=text] { width: 100%; }
+    input[type=text], input[type=password] { width: 100%; }
     textarea { width: 100%; min-height: 80px; }
     .seg { display: flex; gap: 6px; margin: 8px 0; }
     .seg button { flex: 1; }
@@ -69,7 +73,7 @@
     }
     nav a { flex: 1; text-align: center; padding: 12px 0; color: var(--muted); text-decoration: none; font-size: 14px; }
     nav a[aria-current=page] { color: var(--green); font-weight: 700; }
-    #toast { position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); background: #1d1d1b; color: #fff; padding: 12px; border-radius: 10px; display: none; }
+    #toast { position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); background: #1d1d1b; color: #fff; padding: 12px; border-radius: 10px; display: none; z-index: 50; }
   </style>
 </head>
 <body>

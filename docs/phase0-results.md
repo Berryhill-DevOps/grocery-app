@@ -27,6 +27,7 @@
 - **v1:** items with name, amount (enough, low, unsure) and confidence. Listed unknown things as fake items, such as "unidentified box".
 - **v2:** added a `could_not_identify` list with locations and reworded the amount rule. Retired: harder to read, and almost every item came back "unsure".
 - **v3 (current):** v1 plus a short `could_not_identify` list of plain descriptions, one entry per line.
+  The app (worker.js) fills in fridge, freezer or pantry. "Freezer" was not tested in Phase 0.
 
 ```
 This photo shows my {fridge | pantry}. List every food item you can clearly see.
