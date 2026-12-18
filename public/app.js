@@ -10,6 +10,8 @@
 
 const AREAS = ['fridge', 'freezer', 'pantry'];
 const AREA_LABEL = { fridge: 'Fridge', freezer: 'Freezer', pantry: 'Pantry' };
+// Units for a typed Kitchen amount: the same list the recipe amounts use.
+const KITCHEN_UNITS = ['', 'lb', 'oz', 'cup', 'tbsp', 'tsp', 'clove', 'can', 'slice', 'bunch', 'head', 'package', 'pinch'];
 const DIETS = ['Keto', 'Low-carb', 'No Diet'];
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
 const MAX_DISLIKE = 40;          // characters; the Worker enforces the same
@@ -65,6 +67,10 @@ const api = {
   },
   async removeItem(id) {
     return (await callWorker('DELETE', `/api/inventory/${id}`)).items;
+  },
+  // quantity null clears it. Returns the inventory.
+  async setAmount(id, quantity, unit) {
+    return (await callWorker('PUT', `/api/inventory/${id}/amount`, { quantity, unit })).items;
   },
   async clearArea(area) {
     return (await callWorker('POST', '/api/inventory/clear', { area })).items;
@@ -154,6 +160,7 @@ const state = {
   clearArea: null,          // area whose "Clear All" is waiting to be confirmed
   periodStep: null,         // null | 'confirm' | 'carry'
   carryTicked: new Set(),   // period meal ids ticked to carry over (kept here so a redraw keeps them)
+  amountFor: null,          // Kitchen item whose amount editor is open: { id, quantity, unit } (C12)
   collapsed: loadCollapsed(),   // Kitchen areas hidden with "−" (C2), remembered on this phone
   settings: { diet: 'Keto', servings: 2 },
 };
@@ -179,10 +186,28 @@ function saveCollapsed() {
   localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...state.collapsed]));
 }
 
-// C7: enough / low / unsure as a colored tag.
-function amountTag(amount) {
-  const kind = ['enough', 'low', 'unsure'].includes(amount) ? amount : 'unsure';
-  return `<span class="amt amt-${kind}">${esc(amount)}</span>`;
+// Scan review only (C12): the AI's guess as a hint. "enough" needs none.
+function scanHint(amount) {
+  if (amount === 'low') return '<span class="amt amt-low">looks low</span>';
+  if (amount === 'enough') return '';
+  return '<span class="amt amt-unsure">not sure</span>';
+}
+
+// A typed Kitchen amount, like "2 lb" or "12" (C12).
+function typedAmount(i) {
+  return i.quantity == null ? '' : `<span class="amt amt-qty">${esc(formatAmount(i.quantity, i.unit))}</span>`;
+}
+
+// The amount editor under a Kitchen item: number, unit, Cancel / Clear / Save.
+function amountEditor(i) {
+  const a = state.amountFor;
+  const units = KITCHEN_UNITS.map(u => `<option value="${u}" ${a.unit === u ? 'selected' : ''}>${u || 'count'}</option>`).join('');
+  return `<div class="amount-edit"><div class="row">
+      <input type="number" id="amt-qty" inputmode="decimal" min="0" step="any" placeholder="How much" value="${a.quantity}" aria-label="Amount of ${esc(i.name)}">
+      <select id="amt-unit" aria-label="Unit">${units}</select></div>
+    <div class="buttons"><button class="small" data-action="amount-cancel">Cancel</button>
+      ${i.quantity != null ? '<button class="small" data-action="amount-clear">Clear</button>' : ''}
+      ${saveButton('amount-save', 'Save')}</div></div>`;
 }
 
 // C8: two gears drawn in code, so the Generate button needs no image file.
@@ -313,10 +338,14 @@ function cooldownLeft() {
 // meals by ingredient name and unit. Different units for the same name stay
 // as separate lines (no guessed conversions). An amount of 0 means "to taste"
 // or unknown and adds nothing.
-// On hand (DESIGN.md + R11): an item goes to "Items on Hand" only when it is
-// in the kitchen as "enough", or when you tap "Have it". Everything else is
-// bought. "Low" and "unsure" items, and every ingredient of a carried-over
-// meal, stay on the buy list with a "check" note. "Buy it" always wins.
+// On hand (Phase 5 C12, R11). Your taps win: "Have it" is on hand, "Buy it"
+// is bought with no "check". Otherwise:
+//   - not in the Kitchen: buy
+//   - a carried-over meal's ingredient: buy, with "check"
+//   - the Kitchen item has a typed amount the List can compare:
+//       covers what the meals need: on hand; falls short: buy
+//   - no amount (or units that can't be compared): used by 1 meal: on hand;
+//     used by 2 or more meals: buy, with "check" (you may not have enough)
 function buildList() {
   const byName = new Map();
   const waiting = [];      // meals whose amounts are still loading
@@ -339,17 +368,54 @@ function buildList() {
   const buy = [];
   const onHand = [];
   for (const [k, entry] of byName) {
-    const inv = findInventory(entry.name);
-    const evidence = inv && inv.amount === 'enough' && !entry.carried;
     const mark = state.marks[k];
-    const have = mark ? mark === 'have' : evidence;
-    const check = !have && Boolean(entry.carried || (inv && inv.amount !== 'enough'));
+    let have, check = false;
+    if (mark) {
+      have = mark === 'have';
+    } else if (entry.carried) {
+      have = false; check = true;
+    } else {
+      const rows = state.inventory.filter(i => key(i.name) === k);
+      const covered = rows.length ? coverage(rows, entry.totals) : 'none';
+      if (covered === 'none' || covered === 'short') have = false;
+      else if (covered === 'yes') have = true;
+      else if (entry.meals.length >= 2) { have = false; check = true; }
+      else have = true;
+    }
     const amounts = [...entry.totals].map(([unit, quantity]) => formatAmount(quantity, unit));
     for (const amount of amounts.length ? amounts : ['']) {
       (have ? onHand : buy).push({ name: entry.name, amount, meals: entry.meals, check });
     }
   }
   return { buy, onHand, waiting, failed };
+}
+
+// Units the List can convert between: weight in oz, volume in tsp. Any other
+// unit (cans, cloves, a plain count) only compares with itself.
+const UNIT_BASE = { lb: ['weight', 16], oz: ['weight', 1], cup: ['volume', 48], tbsp: ['volume', 3], tsp: ['volume', 1] };
+function toBase(quantity, unit) {
+  const [family, factor] = UNIT_BASE[unit] || [`unit:${unit}`, 1];
+  return { family, value: quantity * factor };
+}
+
+// Does what the Kitchen has cover what the meals need?
+// 'yes' | 'short' | 'unknown' (no typed amount, or units that don't compare).
+// Rows: every Kitchen row with this name (an item can sit in two areas).
+function coverage(rows, totals) {
+  if (rows.some(r => r.quantity == null)) return 'unknown';
+  const have = new Map();
+  for (const r of rows) {
+    const b = toBase(r.quantity, r.unit);
+    have.set(b.family, (have.get(b.family) || 0) + b.value);
+  }
+  if (!totals.size) return 'yes';              // only "to taste" amounts: having some is enough
+  let short = false;
+  for (const [unit, quantity] of totals) {
+    const need = toBase(quantity, unit);
+    if (!have.has(need.family)) return 'unknown';
+    if (have.get(need.family) + 1e-9 < need.value) short = true;
+  }
+  return short ? 'short' : 'yes';
 }
 
 // One line of the copied list: the name first, for Walmart's search box.
@@ -396,8 +462,12 @@ const screens = {
           for (const i of items) {
             // C6: each item is its own spaced row with a line between, so
             // Remove buttons aren't stacked tight enough to hit the wrong one.
-            html += `<div class="row item"><span class="grow">${esc(i.name)} ${amountTag(i.amount)}</span>
-              <button class="small" data-action="inv-remove" data-id="${i.id}">Remove</button></div>`;
+            // C12: tap the name to type how much you have (optional).
+            const editing = state.amountFor && state.amountFor.id === i.id;
+            html += `<div class="item"><div class="row"><button class="grow item-name" data-action="amount-open" data-id="${i.id}" aria-expanded="${Boolean(editing)}">${esc(i.name)}
+                ${i.quantity != null ? typedAmount(i) : '<span class="add-amount">+ amount</span>'}</button>
+              <button class="small" data-action="inv-remove" data-id="${i.id}">Remove</button></div>
+              ${editing ? amountEditor(i) : ''}</div>`;
           }
         }
       }
@@ -421,9 +491,10 @@ const screens = {
     const wait = cooldownLeft();
     let html = `<div class="seg">${MEAL_TYPES.map(t =>
       `<button data-action="meal-type" data-type="${t}" aria-pressed="${state.mealType === t}">${t}</button>`).join('')}</div>`;
-    html += `<div class="seg">${DIETS.map(d =>
-      `<button data-action="idea-diet" data-diet="${d}" aria-pressed="${state.diet === d}">${d}</button>`).join('')}</div>`;
-    html += `<input type="text" id="hint" placeholder="Optional hint, e.g. soups, quick" value="${esc(state.hint)}">
+    // C11: the diet is one dropdown beside the hint, not a second row of buttons.
+    html += `<div class="row"><select id="diet-select" aria-label="Diet">${DIETS.map(d =>
+        `<option value="${d}" ${state.diet === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
+      <input type="text" class="grow" id="hint" placeholder="Optional hint, e.g. soups, quick" value="${esc(state.hint)}"></div>
       <p><button class="generate${state.generating ? ' spinning' : ''}" data-action="generate" ${wait || state.generating ? 'disabled' : ''}>${GEARS}<span>${state.generating ? 'Generating…' : 'Generate New Ideas'}</span></button></p>
       <p class="muted" id="cooldown">${wait ? `Available again in ${wait}s` : ''}</p>`;
 
@@ -466,7 +537,12 @@ const screens = {
       return row + '</div>';
     };
     html += `<h2>To buy (${buy.length})</h2>`;
-    for (const l of buy) html += line(l, `<button class="small" data-action="have-it" data-name="${esc(l.name)}">Have it</button>`);
+    // A "check" item can be settled either way: Have it moves it to on hand,
+    // Buy it keeps it on this list and takes the "check" tag off.
+    for (const l of buy) {
+      html += line(l, `<div class="buttons-col"><button class="small" data-action="have-it" data-name="${esc(l.name)}">Have it</button>
+        ${l.check ? `<button class="small" data-action="buy-it" data-name="${esc(l.name)}">Buy it</button>` : ''}</div>`);
+    }
     html += `<p><button class="primary" data-action="copy">Copy list</button></p>`;
     html += `<h2>Items on Hand (${onHand.length})</h2>`;
     if (!onHand.length) html += `<p class="muted">None.</p>`;
@@ -519,7 +595,7 @@ function scanReview() {
   s.items.forEach((item, i) => {
     html += `<div class="row"><input type="checkbox" data-action="scan-tick" data-i="${i}" ${item.ticked ? 'checked' : ''} aria-label="Keep ${esc(item.name)}">
       <input type="text" class="grow" data-action="scan-name" data-i="${i}" value="${esc(item.name)}">
-      ${amountTag(item.amount)}</div>`;
+      ${scanHint(item.amount)}</div>`;
   });
   if (s.could_not_identify.length) {
     html += `<p class="muted"><strong>Could not identify:</strong> ${s.could_not_identify.map(esc).join('; ')}</p>`;
@@ -724,7 +800,8 @@ async function scanPhotos(files, area) {
       area,
       photoUrls: read.map(r => r.photo.dataUrl),
       // Unsure items start unchecked (DESIGN.md flow step 2).
-      items: merged.items.map(i => ({ ...i, ticked: i.amount !== 'unsure' })),
+      // C12: low counts as none, so low and unsure items start unticked.
+      items: merged.items.map(i => ({ ...i, ticked: i.amount === 'enough' })),
       could_not_identify: merged.could_not_identify,
       unread: files.length - read.length,
     };
@@ -760,6 +837,27 @@ const actions = {
       state.scan = null;
       toast('Items confirmed');
     }
+  },
+  'amount-open': el => {
+    const id = Number(el.dataset.id);
+    if (state.amountFor && state.amountFor.id === id) { state.amountFor = null; return; }
+    const i = state.inventory.find(x => x.id === id);
+    state.amountFor = { id, quantity: i && i.quantity != null ? String(i.quantity) : '', unit: i && i.quantity != null ? i.unit : '' };
+  },
+  'amount-cancel': () => { state.amountFor = null; },
+  'amount-clear': async () => {
+    const items = await save(() => api.setAmount(state.amountFor.id, null, ''));
+    if (items) { state.inventory = items; state.amountFor = null; }
+  },
+  'amount-save': async () => {
+    const a = state.amountFor;
+    const quantity = Number(a.quantity);
+    if (!a.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1000) {
+      toast('Type an amount above 0 and up to 1000.');
+      return;
+    }
+    const items = await save(() => api.setAmount(a.id, quantity, a.unit));
+    if (items) { state.inventory = items; state.amountFor = null; }
   },
   'toggle-area': el => {
     const area = el.dataset.area;
@@ -806,7 +904,6 @@ const actions = {
     return loadInventory();
   },
   'meal-type': el => { state.mealType = el.dataset.type; },
-  'idea-diet': el => { state.diet = el.dataset.diet; },   // never generates
   generate: async () => {
     if (cooldownLeft() || state.generating) return;
     // The Worker replaces all 6 ideas with new ones (C3); picked meals stay
@@ -1033,6 +1130,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'inv-add') state.manualText = e.target.value;
   if (e.target.id === 'hint') state.hint = e.target.value;
   if (e.target.id === 'dislike-add') state.dislikeText = e.target.value;
+  if (e.target.id === 'amt-qty' && state.amountFor) state.amountFor.quantity = e.target.value;
 });
 
 document.addEventListener('change', e => {
@@ -1042,6 +1140,11 @@ document.addEventListener('change', e => {
     el.value = '';                 // lets the same photo be picked again later
     if (files.length > MAX_PHOTOS) toast(`Only the first ${MAX_PHOTOS} photos were used.`);
     scanPhotos(files.slice(0, MAX_PHOTOS), state.uploadArea);
+  } else if (el.id === 'amt-unit' && state.amountFor) {
+    state.amountFor.unit = el.value;
+  } else if (el.id === 'diet-select') {
+    state.diet = el.value;       // C11: same as the old diet buttons; never generates
+    render();
   } else if (el.classList.contains('carry')) {
     const id = state.chosen[el.dataset.i].id;
     if (el.checked) state.carryTicked.add(id); else state.carryTicked.delete(id);

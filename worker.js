@@ -108,8 +108,8 @@ const DIET_RULES = {
 
 // Meal prompt v3 = v2 (accepted in Phase 0) plus: the 2 main ingredients for
 // each card, your optional hint, and a "don't repeat" list so new ideas are new.
-const MEAL_PROMPT_VERSION = 'v4';
-function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid }) {
+const MEAL_PROMPT_VERSION = 'v5';
+function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid, planned }) {
   return [
     `Suggest ${count} ${mealType} ideas.`,
     `${DIET_RULES[diet]} Never use: ${dislikes.length ? dislikes.join(', ') : 'nothing'}.`,
@@ -117,6 +117,9 @@ function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid }) {
     'Each idea must be a complete meal, not a side dish: a solid protein, a source of healthy fat, and a source of fiber (vegetables or legumes), and it must fit the diet.',
     "Choose the best meals first. Then prefer ones that can use some of these items I have, where they fit naturally. Never force an item in. A meal may need several items I don't have.",
     `Items I have: ${items.length ? items.join(', ') : 'none'}.`,
+    // v5 (Phase 5 C10): variety against the meals already on Cook. Kitchen
+    // items those meals use are left out of "Items I have" above.
+    planned.length ? `Meals I already plan to cook: ${planned.join('; ')}. Make every new idea a clearly different dish from these, with a different style and flavor. Using the same protein again is fine if the dish is different.` : '',
     hint ? `For this batch I'm in the mood for: ${hint}.` : '',
     avoid.length ? `Do not suggest any of these meals again, or close variations of them: ${avoid.join('; ')}.` : '',
     'items_used may only contain names copied exactly from my list. Everything else the meal needs goes in items_missing.',
@@ -190,6 +193,8 @@ export default {
       if (route === 'POST /api/inventory/clear') return await clearArea(request, env);
       if (route === 'POST /api/scan') return await scan(request, env);
       if (route === 'POST /api/scan/confirm') return await confirmScan(request, env);
+      const amount = url.pathname.match(/^\/api\/inventory\/(\d+)\/amount$/);
+      if (request.method === 'PUT' && amount) return await setAmount(Number(amount[1]), request, env);
       const remove = url.pathname.match(/^\/api\/inventory\/(\d+)$/);
       if (request.method === 'DELETE' && remove) return await removeItem(Number(remove[1]), env);
       return reply({ error: 'Not found.' }, 404);
@@ -230,9 +235,55 @@ async function passcodeOk(request, env) {
 
 async function listInventory(env) {
   const { results } = await env.DB
-    .prepare('SELECT id, name, area, amount, source, confirmed FROM inventory ORDER BY area, source, name COLLATE NOCASE')
+    .prepare(`SELECT inventory.id, name, area, amount, source, confirmed, quantity, unit
+      FROM inventory LEFT JOIN inventory_qty ON inventory_qty.inventory_id = inventory.id
+      ORDER BY area, source, name COLLATE NOCASE`)
     .all();
   return results;
+}
+
+// Phase 5 C12: the Kitchen no longer keeps enough / low / unsure. Anything
+// confirmed is on hand, and "low" counts as none. Rows saved before that
+// change are converted the first time the app loads after the update:
+// unsure becomes on hand (it was confirmed), low is removed. Every name is
+// logged, so there is a record of what changed. Later loads find nothing.
+async function settleOldAmounts(env) {
+  const { results } = await env.DB.prepare("SELECT id, name, area, amount FROM inventory WHERE amount != 'enough'").all();
+  if (!results.length) return;
+  const low = results.filter(r => r.amount === 'low');
+  const other = results.filter(r => r.amount !== 'low');
+  await env.DB.batch([
+    env.DB.prepare("UPDATE inventory SET amount = 'enough' WHERE amount != 'enough' AND amount != 'low'"),
+    env.DB.prepare("DELETE FROM inventory_qty WHERE inventory_id IN (SELECT id FROM inventory WHERE amount = 'low')"),
+    env.DB.prepare("DELETE FROM inventory WHERE amount = 'low'"),
+  ]);
+  log('amount_cleanup', {
+    now_on_hand: other.map(r => `${r.name} (${r.area})`),
+    removed_low: low.map(r => `${r.name} (${r.area})`),
+  });
+}
+
+// Phase 5 C12: an optional amount on a Kitchen item, typed by hand (a photo
+// never sets one). quantity null clears it.
+async function setAmount(id, request, env) {
+  const body = await readJson(request);
+  const row = await env.DB.prepare('SELECT name, area FROM inventory WHERE id = ?').bind(id).first();
+  if (!row) throw new BadRequest('That item is no longer in the Kitchen.');
+  if (body.quantity === null) {
+    await env.DB.prepare('DELETE FROM inventory_qty WHERE inventory_id = ?').bind(id).run();
+    log('set_amount', { id, name: row.name, area: row.area, cleared: true });
+    return reply({ items: await listInventory(env) });
+  }
+  const quantity = body.quantity;
+  if (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_QUANTITY) {
+    throw new BadRequest(`Amount must be a number above 0 and up to ${MAX_QUANTITY}.`);
+  }
+  if (!UNITS.includes(body.unit)) throw new BadRequest('Unknown unit.');
+  await env.DB.prepare(`INSERT INTO inventory_qty (inventory_id, quantity, unit) VALUES (?, ?, ?)
+      ON CONFLICT (inventory_id) DO UPDATE SET quantity = excluded.quantity, unit = excluded.unit`)
+    .bind(id, quantity, body.unit).run();
+  log('set_amount', { id, name: row.name, area: row.area, quantity, unit: body.unit });
+  return reply({ items: await listInventory(env) });
 }
 
 // Add an item by hand. Same rule as Phase 1: if the name is already on hand
@@ -261,7 +312,10 @@ async function clearArea(request, env) {
   const body = await readJson(request);
   if (!AREAS.includes(body.area)) throw new BadRequest('Unknown area.');
   const { results } = await env.DB.prepare('SELECT name FROM inventory WHERE area = ?').bind(body.area).all();
-  await env.DB.prepare('DELETE FROM inventory WHERE area = ?').bind(body.area).run();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM inventory_qty WHERE inventory_id IN (SELECT id FROM inventory WHERE area = ?)').bind(body.area),
+    env.DB.prepare('DELETE FROM inventory WHERE area = ?').bind(body.area),
+  ]);
   log('clear_area', { area: body.area, count: results.length, names: results.map(r => r.name) });
   return reply({ items: await listInventory(env) });
 }
@@ -269,7 +323,10 @@ async function clearArea(request, env) {
 async function removeItem(id, env) {
   const row = await env.DB.prepare('SELECT name, area FROM inventory WHERE id = ?').bind(id).first();
   if (row) {
-    await env.DB.prepare('DELETE FROM inventory WHERE id = ?').bind(id).run();
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM inventory_qty WHERE inventory_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM inventory WHERE id = ?').bind(id),
+    ]);
     log('remove', { id, name: row.name, area: row.area });
   }
   return reply({ items: await listInventory(env) });
@@ -293,14 +350,14 @@ async function confirmScan(request, env) {
     if (!AMOUNTS.includes(raw.amount)) throw new BadRequest('An item has an unknown amount.');
     if (seen.has(name.toLowerCase())) continue;   // same name twice: keep the first
     seen.add(name.toLowerCase());
-    items.push({ name, amount: raw.amount });
+    items.push({ name, amount: 'enough' });   // C12: what you confirm is on hand; the AI's guess was only a hint
   }
 
   const when = now();
   const statements = [];
   for (const item of items) {
     statements.push(
-      // Already there: take the newer amount and confirmed time.
+      // Already there: just refresh the confirmed time. A typed amount stays.
       env.DB.prepare('UPDATE inventory SET amount = ?, confirmed = ? WHERE area = ? AND name = ? COLLATE NOCASE')
         .bind(item.amount, when, body.area, item.name),
       // Not there yet: add it.
@@ -463,6 +520,7 @@ async function callModel(env, content, maxTokens, options = {}) {
 // ---------------------------------------------------------------------------
 
 async function loadState(env) {
+  await settleOldAmounts(env);
   const [items, settings, dislikes, ideas, period, marks] = await Promise.all([
     listInventory(env), getSettings(env), listDislikes(env), listIdeaSets(env), listPeriod(env), listMarks(env),
   ]);
@@ -611,14 +669,20 @@ async function generate(request, env) {
   const startedAt = now();
   await putSetting(env, 'generate_at', startedAt).run();
 
-  const items = (await listInventory(env)).map(i => i.name);
+  // C10: items the uncooked Cook meals will use are spoken for. They stay in
+  // the Kitchen, but new ideas can't count on them, so parseMeals moves them
+  // to items_missing and they land on the List (R11: when unsure, buy).
+  const plannedMeals = (await listPeriod(env)).filter(p => p.status === 'chosen').map(p => p.meal);
+  const spokenFor = new Set(plannedMeals.flatMap(m => mealNames(m)).map(n => n.toLowerCase()));
+  const items = [...new Set((await listInventory(env)).map(i => i.name))].filter(n => !spokenFor.has(n.toLowerCase()));
+  const planned = plannedMeals.map(m => `${m.name} (${m.main_ingredients.join(', ')})`);
   const dislikes = (await listDislikes(env)).map(d => d.name);
   const { results: pastRows } = await env.DB
     .prepare('SELECT name FROM meals WHERE diet = ? AND meal_type = ? ORDER BY id DESC LIMIT ?')
     .bind(body.diet, body.mealType, AVOID_LIMIT).all();
-  const avoid = [...new Set(pastRows.map(r => r.name))];
+  const avoid = [...new Set([...pastRows.map(r => r.name), ...plannedMeals.map(m => m.name)])];
 
-  const prompt = mealPrompt({ count: need + EXTRA_IDEAS, mealType: body.mealType, diet: body.diet, dislikes, items, hint, avoid });
+  const prompt = mealPrompt({ count: need + EXTRA_IDEAS, mealType: body.mealType, diet: body.diet, dislikes, items, hint, avoid, planned });
   const content = [{ type: 'text', text: prompt }];
 
   let lastProblem = '';
@@ -789,8 +853,9 @@ async function updatePeriodMeal(id, request, env) {
         removed = matches.filter(i => !keepIds.has(i.id));
         kept = matches.filter(i => keepIds.has(i.id));
         if (removed.length) {
-          statements.push(env.DB.prepare(`DELETE FROM inventory WHERE id IN (${removed.map(() => '?').join(',')})`)
-            .bind(...removed.map(i => i.id)));
+          const marks = removed.map(() => '?').join(',');
+          statements.push(env.DB.prepare(`DELETE FROM inventory_qty WHERE inventory_id IN (${marks})`).bind(...removed.map(i => i.id)));
+          statements.push(env.DB.prepare(`DELETE FROM inventory WHERE id IN (${marks})`).bind(...removed.map(i => i.id)));
         }
         statements.push(env.DB.prepare(`INSERT INTO cooked_removed (period_meal_id, items, cooked) VALUES (?, ?, ?)
             ON CONFLICT (period_meal_id) DO UPDATE SET items = excluded.items, cooked = excluded.cooked`)
@@ -798,7 +863,7 @@ async function updatePeriodMeal(id, request, env) {
       } else {
         const record = await env.DB.prepare('SELECT items FROM cooked_removed WHERE period_meal_id = ?').bind(id).first();
         const items = record ? JSON.parse(record.items) : [];
-        statements.push(...items.map(i => restoreItem(env, i)));
+        statements.push(...items.flatMap(i => restoreItem(env, i)));
         statements.push(env.DB.prepare('DELETE FROM cooked_removed WHERE period_meal_id = ?').bind(id));
         restored = items.length;
       }
@@ -815,9 +880,15 @@ async function updatePeriodMeal(id, request, env) {
 
 // Put a removed kitchen row back exactly as it was. If the same item was
 // added again since (same name and area), that newer row is kept.
+// Its typed amount (if any) comes back too. Returns the statements to run.
 function restoreItem(env, i) {
-  return env.DB.prepare('INSERT OR IGNORE INTO inventory (id, name, area, amount, source, confirmed) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(i.id, i.name, i.area, i.amount, i.source, i.confirmed);
+  const statements = [env.DB.prepare('INSERT OR IGNORE INTO inventory (id, name, area, amount, source, confirmed) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(i.id, i.name, i.area, i.amount === 'low' ? 'enough' : i.amount, i.source, i.confirmed)];
+  if (i.quantity != null) {
+    statements.push(env.DB.prepare(`INSERT OR IGNORE INTO inventory_qty (inventory_id, quantity, unit)
+        SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM inventory WHERE id = ?)`).bind(i.id, i.quantity, i.unit || '', i.id));
+  }
+  return statements;
 }
 
 // Start a new Period: keep only the uncooked meals you chose to carry over,

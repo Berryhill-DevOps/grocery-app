@@ -68,6 +68,7 @@
     button:disabled { opacity: .45; cursor: default; }
     .buttons { display: flex; gap: 8px; }
     .buttons button { flex: 1; }
+    .buttons-col { display: flex; flex-direction: column; gap: 8px; }
     .card.tap { cursor: pointer; }
     body.reviewing nav { display: none; }
     .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-end; z-index: 30; }
@@ -105,20 +106,27 @@
     .item button { min-height: 40px; }
     /* C7: amount colors. Pale fills with dark text, so each stays readable. */
     .amt { display: inline-block; font-size: 13px; font-weight: 600; padding: 1px 8px; border-radius: 999px; margin-left: 4px; }
-    .amt-enough { background: #d6f0d4; color: #1f5a28; }
     .amt-low { background: #ffdfb8; color: #7a3f00; }
     .amt-unsure { background: #fff0a8; color: #5c4a00; }
+    .amt-qty { background: #e4e9f2; color: #2c3a52; }
+    /* C11: the diet dropdown, in the diets' teal. */
+    #diet-select { background: #dcf3ef; border-color: #5bbcae; font-weight: 600; min-height: 44px; }
+    /* C12: tapping a Kitchen item's name opens its amount editor. */
+    .item-name { background: none; border: none; padding: 0; text-align: left; min-height: 40px; }
+    .add-amount { color: var(--muted); font-size: 13px; margin-left: 4px; }
+    .amount-edit { margin-top: 8px; display: grid; gap: 8px; }
+    #amt-qty { width: 100%; flex: 1; }
+    #amt-unit { min-height: 44px; }
     /* C8: a color per meal type; all diet buttons share one other color. */
     .seg button[data-type=Breakfast] { --tint: #fff4cc; --strong: #f5cd4f; }
     .seg button[data-type=Lunch] { --tint: #e2f4da; --strong: #86c972; }
     .seg button[data-type=Dinner] { --tint: #e8e4fb; --strong: #a495ea; }
-    .seg button[data-diet] { --tint: #dcf3ef; --strong: #5bbcae; }
     /* Area choice buttons use their area's color (matches the Kitchen sections). */
     .seg button[data-area=fridge] { --tint: #e3f0fb; --strong: #8dbce6; }
     .seg button[data-area=freezer] { --tint: #ebe8fb; --strong: #aa9feb; }
     .seg button[data-area=pantry] { --tint: #fbf0de; --strong: #e2b56d; }
-    .seg button[data-type], .seg button[data-diet], .seg button[data-area] { background: var(--tint); border-color: var(--strong); color: var(--text); }
-    .seg button[data-type][aria-pressed=true], .seg button[data-diet][aria-pressed=true], .seg button[data-area][aria-pressed=true] { background: var(--strong); border-color: var(--strong); color: #1d1d1b; font-weight: 700; }
+    .seg button[data-type], .seg button[data-area] { background: var(--tint); border-color: var(--strong); color: var(--text); }
+    .seg button[data-type][aria-pressed=true], .seg button[data-area][aria-pressed=true] { background: var(--strong); border-color: var(--strong); color: #1d1d1b; font-weight: 700; }
     button.generate {
       display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
       background: linear-gradient(135deg, #ffd08f, #ff9f45); border-color: #e0913a; color: #2b1600; font-weight: 800; font-size: 18px;
