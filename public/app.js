@@ -1,4 +1,4 @@
-// Grocery app, Phase 4: everything is saved in D1 through the Worker
+// Grocery app (PR 6: Family / Just me): everything is saved in D1 through the Worker
 // (worker.js). The List is built from your picked meals with amounts, and
 // marking a meal cooked changes the saved kitchen.
 
@@ -12,7 +12,11 @@ const AREAS = ['fridge', 'freezer', 'pantry'];
 const AREA_LABEL = { fridge: 'Fridge', freezer: 'Freezer', pantry: 'Pantry' };
 // Units for a typed Kitchen amount: the same list the recipe amounts use.
 const KITCHEN_UNITS = ['', 'lb', 'oz', 'cup', 'tbsp', 'tsp', 'clove', 'can', 'slice', 'bunch', 'head', 'package', 'pinch'];
-const DIETS = ['Keto', 'Low-carb', 'No Diet'];
+// PR 6 (C14): who the ideas are for. Each mode has its own diets.
+const MODES = ['just_me', 'family'];
+const MODE_LABEL = { just_me: 'Just me', family: 'Family' };
+const MODE_DIETS = { just_me: ['Keto', 'Low-carb', 'No Diet'], family: ['Healthy', 'No preference'] };
+const START_LABEL = { last: 'Last used', just_me: 'Just me', family: 'Family' };
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
 const MAX_DISLIKE = 40;          // characters; the Worker enforces the same
 const MAX_PHOTOS = 5;            // per scan; each photo is its own Worker request
@@ -92,8 +96,8 @@ const api = {
     return (await callWorker('DELETE', `/api/dislikes/${id}`)).dislikes;
   },
   // The only call that reaches the AI for meals. Returns { ideas, cooldownUntil }.
-  async generate(mealType, diet, hint) {
-    return callWorker('POST', '/api/generate', { mealType, diet, hint });
+  async generate(mode, mealType, diet, hint) {
+    return callWorker('POST', '/api/generate', { mode, mealType, diet, hint });
   },
   async pick(mealId, servings) {
     return (await callWorker('POST', '/api/period', { mealId, servings })).period;
@@ -142,7 +146,9 @@ const state = {
   hint: '',
   scan: null,               // draft: { area, photoUrls, items: [{name, amount, ticked}], could_not_identify, unread }
   mealType: 'Dinner',
-  diet: null,               // Ideas diet filter; starts from the Settings default
+  mode: null,               // Ideas: 'just_me' or 'family' (C14); starts per Settings
+  diet: null,               // Ideas diet filter; starts from that mode's Settings default
+  dietByMode: {},           // the diet last chosen in each mode, while the app is open
   ideas: {},                // 'diet|mealType' -> the last ideas shown (saved)
   generating: false,
   cooldownUntil: 0,         // set by the Worker
@@ -162,7 +168,7 @@ const state = {
   carryTicked: new Set(),   // period meal ids ticked to carry over (kept here so a redraw keeps them)
   amountFor: null,          // Kitchen item whose amount editor is open: { id, quantity, unit } (C12)
   collapsed: loadCollapsed(),   // Kitchen areas hidden with "−" (C2), remembered on this phone
-  settings: { diet: 'Keto', servings: 2 },
+  settings: { diet: 'Keto', servings: 2, family_diet: 'Healthy', family_servings: 5, start_mode: 'last', last_mode: 'just_me' },
 };
 
 // ---------------------------------------------------------------------------
@@ -213,7 +219,28 @@ function amountEditor(i) {
 // C8: two gears drawn in code, so the Generate button needs no image file.
 const GEARS = `<svg viewBox="0 0 26 22" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M9.0 2.7 L10.7 0.7 L12.3 1.1 L12.5 3.8 L13.5 4.5 L16.1 4.3 L16.9 5.7 L15.2 7.8 L15.3 9.0 L17.3 10.7 L16.9 12.3 L14.2 12.5 L13.5 13.5 L13.7 16.1 L12.3 16.9 L10.2 15.2 L9.0 15.3 L7.3 17.3 L5.7 16.9 L5.5 14.2 L4.5 13.5 L1.9 13.7 L1.1 12.3 L2.8 10.2 L2.7 9.0 L0.7 7.3 L1.1 5.7 L3.8 5.5 L4.5 4.5 L4.3 1.9 L5.7 1.1 L7.8 2.8Z M11.6 9.0 A2.6 2.6 0 1 0 6.4 9.0 A2.6 2.6 0 1 0 11.6 9.0Z M19.0 12.1 L20.4 10.7 L21.8 11.2 L21.8 13.2 L22.4 14.1 L24.3 14.6 L24.5 16.0 L22.8 17.0 L22.4 17.9 L22.9 19.9 L21.8 20.8 L20.0 19.8 L19.0 19.9 L17.6 21.3 L16.2 20.8 L16.2 18.8 L15.6 18.0 L13.7 17.4 L13.5 16.0 L15.2 15.0 L15.6 14.0 L15.1 12.1 L16.2 11.2 L18.0 12.2Z M20.6 16.0 A1.6 1.6 0 1 0 17.4 16.0 A1.6 1.6 0 1 0 20.6 16.0Z"/></svg>`;
 const key = name => name.trim().toLowerCase();
-const ideasKey = () => `${state.diet}|${state.mealType}`;
+const ideasKey = () => `${state.diet}|${state.mealType}`;   // each diet belongs to one mode
+const defaultDiet = mode => (mode === 'family' ? state.settings.family_diet : state.settings.diet);
+
+// Settings: a mode's default diet. If Ideas is on that mode and still on the
+// old default, it follows. On a failed save the dropdown goes back.
+function saveDefault(change, mode, key) {
+  const before = state.settings[key];
+  save(() => api.saveSettings(change)).then(settings => {
+    if (settings) {
+      state.settings = settings;
+      if (state.mode === mode && state.diet === before) state.diet = settings[key];
+      if (state.dietByMode[mode] === before) state.dietByMode[mode] = settings[key];
+    }
+    render();
+  });
+}
+
+// C13: a colored label with the meal type and who it is for, e.g. "Dinner · Family".
+function mealTag(meal) {
+  const mode = meal.mode || 'just_me';
+  return `<span class="tag"><span class="tag-type tag-${meal.meal_type}">${meal.meal_type}</span><span class="tag-mode tag-${mode}">${MODE_LABEL[mode]}</span></span>`;
+}
 
 // Escape anything typed by the user (or returned by the AI later) before
 // putting it into HTML, so it is shown as text and never run as code.
@@ -489,10 +516,14 @@ const screens = {
   ideas() {
     const ideas = sortIdeas(state.ideas[ideasKey()] || []);
     const wait = cooldownLeft();
-    let html = `<div class="seg">${MEAL_TYPES.map(t =>
+    // C14: who the ideas are for, above the meal types.
+    const mode = state.mode || 'just_me';   // before the first load
+    let html = `<div class="seg mode-seg">${MODES.map(m =>
+      `<button data-action="mode" data-mode="${m}" aria-pressed="${mode === m}">${MODE_LABEL[m]}</button>`).join('')}</div>`;
+    html += `<div class="seg">${MEAL_TYPES.map(t =>
       `<button data-action="meal-type" data-type="${t}" aria-pressed="${state.mealType === t}">${t}</button>`).join('')}</div>`;
     // C11: the diet is one dropdown beside the hint, not a second row of buttons.
-    html += `<div class="row"><select id="diet-select" class="diet-select" aria-label="Diet">${DIETS.map(d =>
+    html += `<div class="row"><select id="diet-select" class="diet-select" aria-label="Diet">${MODE_DIETS[mode].map(d =>
         `<option value="${d}" ${state.diet === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
       <input type="text" class="grow" id="hint" placeholder="Optional hint, e.g. soups, quick" value="${esc(state.hint)}"></div>
       <p><button class="generate${state.generating ? ' spinning' : ''}" data-action="generate" ${wait || state.generating ? 'disabled' : ''}>${GEARS}<span>${state.generating ? 'Generating…' : 'Generate New Ideas'}</span></button></p>
@@ -553,11 +584,17 @@ const screens = {
   cook() {
     let html = `<h2>Current Period</h2>`;
     if (!state.chosen.length) html += `<p class="muted">No meals picked yet.</p>`;
+    else {
+      // C13: how many of each meal type this Period, Family and Just me together.
+      const count = t => state.chosen.filter(c => c.meal.meal_type === t).length;
+      html += `<p class="summary">${MEAL_TYPES.map(t => `<span class="tag"><span class="tag-type tag-${t}">${t} ${count(t)}</span></span>`).join('')}</p>`;
+    }
     state.chosen.forEach((c, i) => {
       const cooked = c.status === 'cooked';
       // Tapping the card opens the same ingredients window as on Ideas (C4).
       html += `<div class="card tap" data-action="detail" data-id="${c.meal.id}"><div class="row"><div class="grow"><strong>${esc(c.meal.name)}</strong>
-          <div class="muted">${c.meal.meal_type} · ${c.servings} servings${cooked ? ' · cooked' : ''}${c.carried ? ' · carried over' : ''}</div></div>
+          <div class="meal-tag">${mealTag(c.meal)}</div>
+          <div class="muted">${c.servings} servings${cooked ? ' · cooked' : ''}${c.carried ? ' · carried over' : ''}</div></div>
         <button class="small" data-action="${cooked ? 'undo-cooked' : 'mark-cooked'}" data-i="${i}">${cooked ? 'Undo' : 'Mark cooked'}</button></div>
         ${cooked ? '' : servingsRow(c)}</div>`;
     });
@@ -567,8 +604,16 @@ const screens = {
 
   settings() {
     const s = state.settings;
-    let html = `<h2>Default diet</h2><select id="default-diet" class="diet-select" aria-label="Default diet">${DIETS.map(d =>
-        `<option value="${d}" ${s.diet === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
+    const options = (list, selected) => list.map(d => `<option value="${d}" ${selected === d ? 'selected' : ''}>${d}</option>`).join('');
+    // C14: which mode Ideas opens on, then each mode's defaults.
+    let html = `<h2>Ideas starts on</h2><select id="start-mode" aria-label="Ideas starts on">${Object.entries(START_LABEL).map(([v, label]) =>
+        `<option value="${v}" ${s.start_mode === v ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <h2>Just me</h2><div class="card settings-mode">
+        <label>Default diet <select id="default-diet" class="diet-select">${options(MODE_DIETS.just_me, s.diet)}</select></label>
+        <label>Default servings <input type="number" id="servings" min="1" max="12" value="${s.servings}"></label></div>
+      <h2>Family</h2><div class="card settings-mode">
+        <label>Default diet <select id="family-diet" class="diet-select">${options(MODE_DIETS.family, s.family_diet)}</select></label>
+        <label>Default servings <input type="number" id="family-servings" min="1" max="12" value="${s.family_servings}"></label></div>
       <h2>Dislikes</h2><div class="card">`;
     if (!state.dislikes.length) html += `<p class="muted">None yet.</p>`;
     for (const d of state.dislikes) {
@@ -576,8 +621,7 @@ const screens = {
         <button class="small" data-action="dislike-remove" data-id="${d.id}" aria-label="Remove ${esc(d.name)}">✕</button></div>`;
     }
     html += `<div class="row"><input type="text" class="grow" id="dislike-add" maxlength="${MAX_DISLIKE}" placeholder="Add a dislike" value="${esc(state.dislikeText)}">
-        <button class="small" data-action="dislike-add">Add</button></div></div>
-      <h2>Default servings</h2><input type="number" id="servings" min="1" max="12" value="${s.servings}">`;
+        <button class="small" data-action="dislike-add">Add</button></div></div>`;
     return html;
   },
 };
@@ -720,7 +764,11 @@ async function loadInventory() {
     const data = await api.getState();
     state.inventory = data.items;
     state.settings = data.settings;
-    if (!state.diet) state.diet = data.settings.diet;
+    if (!state.mode) {
+      const s = data.settings;
+      state.mode = s.start_mode === 'last' ? s.last_mode : s.start_mode;
+      state.diet = defaultDiet(state.mode);
+    }
     state.dislikes = data.dislikes;
     state.ideas = data.ideas;
     setPeriod(data.period);
@@ -904,6 +952,18 @@ const actions = {
     return loadInventory();
   },
   'meal-type': el => { state.mealType = el.dataset.type; },
+  // C14: Family / Just me. Like switching diet, this never generates: each
+  // mode shows its own last ideas. The mode is remembered for "Last used".
+  mode: el => {
+    const mode = el.dataset.mode;
+    if (!MODES.includes(mode) || mode === state.mode) return;
+    state.dietByMode[state.mode] = state.diet;
+    state.mode = mode;
+    state.diet = state.dietByMode[mode] || defaultDiet(mode);
+    api.saveSettings({ last_mode: mode })
+      .then(settings => { state.settings = settings; })
+      .catch(err => { if (err.status !== 401) toast("Couldn't remember the mode for next time."); });
+  },
   generate: async () => {
     if (cooldownLeft() || state.generating) return;
     // The Worker replaces all 6 ideas with new ones (C3); picked meals stay
@@ -913,7 +973,7 @@ const actions = {
     state.generating = true;
     render();
     try {
-      const res = await api.generate(state.mealType, state.diet, state.hint);
+      const res = await api.generate(state.mode, state.mealType, state.diet, state.hint);
       state.ideas[forKey] = res.ideas;
       state.cooldownUntil = res.cooldownUntil;
       // C5: only after a successful Generate, and only if a card being replaced was picked.
@@ -931,7 +991,10 @@ const actions = {
   pick: async el => {
     const id = Number(el.dataset.id);
     const c = chosenEntry(id);
-    const period = await save(() => (c ? api.unpick(c.id) : api.pick(id, state.settings.servings)));
+    // Family meals start at the Family servings (5), Just me at yours (C14).
+    const meal = Object.values(state.ideas).flat().find(m => m.id === id);
+    const servings = meal && meal.mode === 'family' ? state.settings.family_servings : state.settings.servings;
+    const period = await save(() => (c ? api.unpick(c.id) : api.pick(id, servings)));
     if (period) {
       setPeriod(period);
       ensureIngredients();       // amounts are fetched in the background
@@ -1141,8 +1204,12 @@ document.addEventListener('change', e => {
   } else if (el.id === 'default-diet') {
     // Settings default diet (same teal dropdown as Ideas). On a failed save the
     // dropdown goes back to the saved value.
-    save(() => api.saveSettings({ diet: el.value })).then(settings => {
-      if (settings) { state.settings = settings; state.diet = settings.diet; }
+    saveDefault({ diet: el.value }, 'just_me', 'diet');
+  } else if (el.id === 'family-diet') {
+    saveDefault({ family_diet: el.value }, 'family', 'family_diet');
+  } else if (el.id === 'start-mode') {
+    save(() => api.saveSettings({ start_mode: el.value })).then(settings => {
+      if (settings) state.settings = settings;
       render();
     });
   } else if (el.id === 'diet-select') {
@@ -1155,10 +1222,11 @@ document.addEventListener('change', e => {
     state.stillHave.items[el.dataset.i].ticked = el.checked;   // a redraw keeps the ticks
   } else if (el.dataset.action === 'scan-name') {
     state.scan.items[el.dataset.i].name = el.value;
-  } else if (el.id === 'servings') {
+  } else if (el.id === 'servings' || el.id === 'family-servings') {
+    const key = el.id === 'servings' ? 'servings' : 'family_servings';
     const n = Number(el.value);
-    if (!Number.isInteger(n) || n < 1 || n > 12) { el.value = state.settings.servings; return; }
-    save(() => api.saveSettings({ servings: n })).then(settings => {
+    if (!Number.isInteger(n) || n < 1 || n > 12) { el.value = state.settings[key]; return; }
+    save(() => api.saveSettings({ [key]: n })).then(settings => {
       if (settings) state.settings = settings;
       render();
     });

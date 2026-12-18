@@ -248,8 +248,8 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 5 | C10 | Meal prompt v5: new ideas are clearly different dishes from the meals on Cook (same protein is fine), and Kitchen items those meals use count as spoken for. They stay in the Kitchen until cooked |
 | 5 | C11 | Ideas: the diet buttons become one dropdown; the colored meal-type buttons stay |
 | 5 | C12 | Kitchen: no enough / low / unsure (low counts as none), optional typed amount per item. List: typed amounts are compared with what meals need; a shared item with no amount gets "check", and Buy it removes it. Supersedes C7's amount colors (orange and yellow remain only on the scan-review hints) |
-| PR 6 | C13 (planned) | Cook: one summary line counting meals by type across both modes, and a colored label on each meal such as "Dinner · Family" |
-| PR 6 | C14 (planned) | Family / Just me: Toggle on Ideas; Family presets Healthy and No preference; American only, rarely seafood, Family default diet (Healthy) and servings (5) in Settings; Settings picks the starting mode (Last used by default); colored Cook label; meal prompt v6. Pickup 1 waits for it |
+| PR 6 | C13 | Cook: one summary line counting meals by type across both modes, and a colored label on each meal such as "Dinner · Family" |
+| PR 6 | C14 | Family / Just me: Toggle on Ideas; Family presets Healthy and No preference; American only, rarely seafood, Family default diet (Healthy) and servings (5) in Settings; Settings picks the starting mode (Last used by default); colored Cook label; meal prompt v6. Pickup 1 waits for it |
 
 ## Open decisions
 

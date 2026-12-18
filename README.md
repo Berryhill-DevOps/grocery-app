@@ -2,7 +2,7 @@
 
 A personal iPhone web app: fridge and pantry photos, then meal ideas, then a shopping list to add to Walmart by hand. The design is in [docs/DESIGN.md](docs/DESIGN.md). The AI test results are in [docs/phase0-results.md](docs/phase0-results.md).
 
-## Status: Phase 5 (trial, with look-and-feel changes)
+## Status: Phase 5 trial, with PR 6 (Family / Just me) before pickup 1
 
 Everything is real and saved in Cloudflare D1. Photos, meal ideas and ingredient amounts come from Claude Haiku 5.5 through the Worker. The List shows amounts for your picked meals, "Have it" adds an item to your kitchen, and marking a meal cooked changes the saved kitchen (with Undo).
 
@@ -99,6 +99,20 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Scan review: items the photo shows as low or unsure start unticked, with the hint "looks low" (orange) or "not sure" (yellow).
 - [ ] Each tab's name is centered on its photo banner and easy to read, and the open tab at the bottom sits on a light block of the same color.
 - [ ] Ideas: Breakfast, Lunch and Dinner are different colors; Generate shows gears that spin while it works.
+
+## PR 6 tests: Family / Just me (C14) and Cook summary (C13) (on the iPhone)
+
+No schema step: the first time the new Worker runs, it upgrades its own meals table once, in one all-or-nothing step, and logs `meals_upgrade` with the row count before and after (they must match).
+
+- [ ] Ideas shows Just me / Family above the meal types. Just me lists Keto, Low-carb and No Diet; Family lists Healthy and No preference, starting on Healthy. Switching never generates, and each mode keeps its own last ideas and its own diet choice.
+- [ ] Family + Healthy, Generate: kid-friendly American dishes (spaghetti and tacos are fine), seafood rare, complete meals.
+- [ ] Family + No preference, Generate: fun food is allowed (pizza, burgers and the like).
+- [ ] Just me ideas feel the same as before.
+- [ ] Picking a Family meal starts at 5 servings; a Just me meal at 2.
+- [ ] Close and reopen the app: Ideas opens on the mode you used last. In Settings, "Ideas starts on" set to Just me or Family always opens there instead.
+- [ ] Settings: Just me and Family each have a default diet and default servings; changes are kept after closing the app.
+- [ ] Cook: a line at the top counts Breakfast, Lunch and Dinner meals (Family and Just me together), and each meal has a colored label like "Dinner · Family".
+- [ ] Meals already on Cook before the update show as Just me.
 
 ## Phase 5 pickup 1 fixes: C10 to C12 (on the iPhone)
 

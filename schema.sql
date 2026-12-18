@@ -2,6 +2,7 @@
 -- Phase 2: kitchen inventory. Phase 3: settings, dislikes, meals, Current Period.
 -- Phase 4: meal ingredients, saved List taps, what cooking removed.
 -- Phase 5: optional typed amounts on Kitchen items.
+-- PR 6: Family / Just me on meals (the Worker upgrades an older meals table).
 --
 -- Apply it once to the real database:
 --   npx wrangler d1 execute grocery-app --remote --file=./schema.sql
@@ -51,20 +52,27 @@ CREATE TABLE IF NOT EXISTS dislikes (
 CREATE UNIQUE INDEX IF NOT EXISTS dislikes_name ON dislikes (name COLLATE NOCASE);
 
 -- Every meal idea the AI returned and you were shown. Lists are JSON arrays.
+-- PR 6 (C14): mode (Just me or Family) and the two Family diets. A database
+-- made before PR 6 is upgraded by the Worker itself, once, in one transaction
+-- (worker.js, upgradeMealsTable, logged as meals_upgrade). Keep the two copies
+-- of this table the same.
 CREATE TABLE IF NOT EXISTS meals (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   name             TEXT NOT NULL,
   description      TEXT NOT NULL,
+  mode             TEXT NOT NULL DEFAULT 'just_me' CHECK (mode IN ('just_me', 'family')),
   meal_type        TEXT NOT NULL CHECK (meal_type IN ('Breakfast', 'Lunch', 'Dinner')),
-  diet             TEXT NOT NULL CHECK (diet IN ('Keto', 'Low-carb', 'No Diet')),
+  diet             TEXT NOT NULL CHECK (diet IN ('Keto', 'Low-carb', 'No Diet', 'Healthy', 'No preference')),
   main_ingredients TEXT NOT NULL,
   items_used       TEXT NOT NULL,
   items_missing    TEXT NOT NULL,
   prompt_version   TEXT NOT NULL,
-  created          TEXT NOT NULL
+  created          TEXT NOT NULL,
+  CHECK ((mode = 'family') = (diet IN ('Healthy', 'No preference')))
 );
 
--- The ideas last shown for each diet and meal type (meal ids, in order).
+-- Keyed by diet: each diet belongs to one mode (Just me or Family), so this is
+-- one idea set per mode, diet and meal type.
 CREATE TABLE IF NOT EXISTS idea_sets (
   diet      TEXT NOT NULL,
   meal_type TEXT NOT NULL,
