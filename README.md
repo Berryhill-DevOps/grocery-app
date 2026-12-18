@@ -2,17 +2,17 @@
 
 A personal iPhone web app: fridge and pantry photos, then meal ideas, then a shopping list to add to Walmart by hand. The design is in [docs/DESIGN.md](docs/DESIGN.md). The AI test results are in [docs/phase0-results.md](docs/phase0-results.md).
 
-## Status: Phase 2 (kitchen scan)
+## Status: Phase 3 (meals)
 
-The Kitchen is real: photos are read by Claude Haiku 5.5 through the Worker, and what you confirm is saved in Cloudflare D1. Ideas, List and Cook still use fake data until Phases 3 and 4.
+The Kitchen, Settings, Ideas and the Current Period are real and saved in Cloudflare D1. Photos and meal ideas come from Claude Haiku 5.5 through the Worker. The List is built from your picked meals. Quantities, and cooking that changes the saved kitchen, come in Phase 4.
 
 | File | What it is |
 | --- | --- |
 | `public/index.html` | The page and its styles |
 | `public/app.js` | Screens, photo shrinking, and the `api` object that talks to the Worker |
 | `public/manifest.webmanifest`, `public/icon-180.png` | Home Screen name and icon |
-| `worker.js` | The backend: passcode check, `callModel()`, photo scan, inventory |
-| `schema.sql` | The database table |
+| `worker.js` | The backend: passcode check, `callModel()`, photo scan, inventory, settings, dislikes, meal ideas, Current Period |
+| `schema.sql` | The database tables. Safe to run again: it only adds what is missing |
 | `wrangler.jsonc` | Cloudflare config: static files, the Worker, the D1 database, logs |
 
 Secrets are never in this repository. They live in Cloudflare:
@@ -50,6 +50,17 @@ Each `secret put` asks you to paste the value. It isn't shown on screen or saved
 
 ## Update and redeploy (PowerShell)
 
+When an update adds database tables (Phase 3 does), run the schema line once before deploying:
+
+```
+cd $HOME\Desktop\grocery-app
+git pull
+npx wrangler d1 execute grocery-app --remote --file=./schema.sql
+npx wrangler deploy
+```
+
+Otherwise:
+
 ```
 cd $HOME\Desktop\grocery-app
 git pull
@@ -79,6 +90,22 @@ npx wrangler dev
 ```
 
 Open http://localhost:8787. This uses a local copy of the database, not your real one, but real AI calls still cost money.
+
+## Phase 3 tests (on the iPhone)
+
+- [ ] Settings: add dislikes one at a time. Each shows on its own line with an ✕. ✕ removes it. Default diet and servings stay after closing the app.
+- [ ] Ideas: Generate shows 6 real meals for your diet and meal type, with 2 main ingredients and the missing count.
+- [ ] No idea uses a dislike, including in sauces (tap a card to see all ingredients).
+- [ ] "have" items in a meal are really in your kitchen.
+- [ ] Ideas are sorted: fewest missing first, then fewest ingredients, then A to Z.
+- [ ] Tap a card: the full description shows, not cut off.
+- [ ] Generate again: all 6 cards are new, not repeats. Your picks are still on Cook, and the pop-up says "Picked ideas added to Period!" (not shown if nothing was picked).
+- [ ] After Generate, the countdown starts at 30 seconds. Tapping right after it ends works.
+- [ ] Generate 3 or 4 times in a row (after each countdown). Each comes back in a few seconds. In Observability, each `generate` line shows `attempt: 1` and `seconds` under 15.
+- [ ] Cook: tap a meal to open its ingredients. Servings − / + works there and is saved.
+- [ ] A hint like "soups" changes the ideas.
+- [ ] Ideas, and picks and servings on Cook, are still there after closing the app. Switching diet or meal type never generates.
+- [ ] List and Cook use your picked meals. Start a new Period with a carry-over survives closing the app.
 
 ## Phase 2 tests (on the iPhone)
 
@@ -110,7 +137,7 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Tapping "Add an item by hand" shows Fridge, Freezer, Pantry with Fridge selected. Tapping a location selects it and keeps them open. They hide after Add, or when you tap away from the field.
 - [ ] Upload Photo has a Freezer button. "Skipping is fine" is gone.
 - [ ] Cancel on the confirm step discards the scan, and On Hand doesn't change.
-- [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 60-second countdown.
+- [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 30-second countdown.
 - [ ] Switching diet or meal type shows the last ideas for that pair, or blank, and never generates.
 - [ ] Cards show 2 main ingredients and the Missing count. Pick adds the meal. Tapping the card opens all ingredients and what's missing.
 - [ ] Cook: "Start a new Period" asks to confirm (No changes nothing), then lists only uncooked meals to carry over. Cancel on the second prompt also changes nothing.

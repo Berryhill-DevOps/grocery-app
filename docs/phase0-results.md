@@ -48,7 +48,7 @@ If the photo is too dark or blurry to read, return {"retake": true, "reason": ""
 ## Meal prompt
 
 - **v1:** "favor these items I have". Rejected: it built side dishes around the pantry, such as bacon-wrapped green beans as a dinner.
-- **v2 (current, accepted by John 2026-12-04):** complete meals first (protein, healthy fat, fiber), pantry items used only where they fit, cuisine mostly Italian, American and Mexican, and `items_used` limited to exact names from the confirmed list.
+- **v2 (accepted by John 2026-12-04; replaced by v3 in Phase 3):** complete meals first (protein, healthy fat, fiber), pantry items used only where they fit, cuisine mostly Italian, American and Mexican, and `items_used` limited to exact names from the confirmed list.
 
 ```
 Suggest 10 {Breakfast | Lunch | Dinner} ideas.
@@ -68,6 +68,22 @@ Return JSON only, with each meal on its own line: {"meals": [{"name": "", "descr
 | Keto | Diet: Keto. Very low carb, high fat. No grains, rice, pasta, bread, beans, potatoes or added sugar. |
 | Low-carb | Diet: Low-carb. Small portions of whole grains or beans are fine. No sugary foods, and no meals built around refined starches. |
 | No Diet | Diet: none. Favor meals built around a hearty carb base, such as rice, pasta, bread, potatoes, tortillas or beans, alongside the protein. |
+
+- **v3 (Phase 3, Dec 17, 2026; first tested live by John):** v2 plus the 2 main ingredients for each card, the optional hint, and a "don't repeat" list. The app asks for 6 + 2 spare ideas. Text in `worker.js`, `mealPrompt()`.
+
+```
+Suggest {N} {Breakfast | Lunch | Dinner} ideas.
+{Diet preset rule text} Never use: {dislikes, or "nothing"}.
+Cuisine: mostly Italian, American and Mexican. Only occasionally other European or Asian dishes.
+Each idea must be a complete meal, not a side dish: a solid protein, a source of healthy fat, and a source of fiber (vegetables or legumes), and it must fit the diet.
+Choose the best meals first. Then prefer ones that can use some of these items I have, where they fit naturally. Never force an item in. A meal may need several items I don't have.
+Items I have: {every item on hand}.
+For this batch I'm in the mood for: {hint}.            (only when a hint is given)
+Do not suggest any of these meals again, or close variations of them: {up to 60 recent names}.   (only when there are any)
+items_used may only contain names copied exactly from my list. Everything else the meal needs goes in items_missing.
+main_ingredients: the 2 ingredients that define the meal.
+Return JSON only, with each meal on its own line: {"meals": [{"name": "", "description": "", "main_ingredients": ["", ""], "items_used": [], "items_missing": []}]}.
+```
 
 ## Findings
 

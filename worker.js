@@ -1,4 +1,4 @@
-// Grocery app backend: one Cloudflare Worker (Phase 2, kitchen scan).
+// Grocery app backend: one Cloudflare Worker (Phase 3, meals).
 //
 // What it does:
 //   - Checks the passcode on every /api request.
@@ -6,6 +6,8 @@
 //   - Sends one photo at a time to the AI model through callModel(), checks
 //     the reply, and returns a draft list. A scan never saves anything:
 //     only Confirm writes to the database.
+//   - Saves settings and dislikes, asks the AI for meal ideas (checked
+//     against your dislikes in code too), and keeps the Current Period.
 //
 // Secrets (set with `npx wrangler secret put NAME`, never in this file):
 //   ANTHROPIC_API_KEY   your Anthropic API key
@@ -24,6 +26,73 @@ const MAX_NAME = 60;                       // characters per item name
 const MAX_ITEMS = 100;                     // items per scan or confirm
 const MAX_UNKNOWN = 30;                    // "could not identify" entries
 const MAX_IMAGE_CHARS = 5 * 1024 * 1024;   // base64 text; the phone sends far less
+
+const DIETS = ['Keto', 'Low-carb', 'No Diet'];
+const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
+const IDEAS_SHOWN = 6;                     // ideas per Generate, all new each time (C3)
+const EXTRA_IDEAS = 2;                     // asked for on top, in case dislikes remove some
+const GENERATE_COOLDOWN_MS = 30 * 1000;    // 30 seconds between Generate calls (C7)
+const AVOID_LIMIT = 60;                    // past meal names sent as "don't repeat"
+const MAX_DISLIKE = 40;
+const MAX_DISLIKES = 50;
+const MAX_HINT = 80;
+const MAX_DESCRIPTION = 1000;              // full descriptions (C2)
+
+// The exact shape a Generate reply must have. Sent to the API as a
+// structured output ("JSON lock"), so the reply is always valid JSON in this
+// shape. parseMeals() still checks everything, because the lock does not
+// apply when the model refuses or runs out of tokens.
+// Allowed keywords: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+const stringList = { type: 'array', items: { type: 'string' } };
+const MEALS_SCHEMA = {
+  type: 'object',
+  properties: {
+    meals: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          description: { type: 'string' },
+          main_ingredients: stringList,
+          items_used: stringList,
+          items_missing: stringList,
+        },
+        required: ['name', 'description', 'main_ingredients', 'items_used', 'items_missing'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['meals'],
+  additionalProperties: false,
+};
+const DEFAULT_SETTINGS = { diet: 'Keto', servings: '2' };
+
+// Diet presets (docs/phase0-results.md). One at a time.
+const DIET_RULES = {
+  'Keto': 'Diet: Keto. Very low carb, high fat. No grains, rice, pasta, bread, beans, potatoes or added sugar.',
+  'Low-carb': 'Diet: Low-carb. Small portions of whole grains or beans are fine. No sugary foods, and no meals built around refined starches.',
+  'No Diet': 'Diet: none. Favor meals built around a hearty carb base, such as rice, pasta, bread, potatoes, tortillas or beans, alongside the protein.',
+};
+
+// Meal prompt v3 = v2 (accepted in Phase 0) plus: the 2 main ingredients for
+// each card, your optional hint, and a "don't repeat" list so new ideas are new.
+const MEAL_PROMPT_VERSION = 'v3';
+function mealPrompt({ count, mealType, diet, dislikes, items, hint, avoid }) {
+  return [
+    `Suggest ${count} ${mealType} ideas.`,
+    `${DIET_RULES[diet]} Never use: ${dislikes.length ? dislikes.join(', ') : 'nothing'}.`,
+    'Cuisine: mostly Italian, American and Mexican. Only occasionally other European or Asian dishes.',
+    'Each idea must be a complete meal, not a side dish: a solid protein, a source of healthy fat, and a source of fiber (vegetables or legumes), and it must fit the diet.',
+    "Choose the best meals first. Then prefer ones that can use some of these items I have, where they fit naturally. Never force an item in. A meal may need several items I don't have.",
+    `Items I have: ${items.length ? items.join(', ') : 'none'}.`,
+    hint ? `For this batch I'm in the mood for: ${hint}.` : '',
+    avoid.length ? `Do not suggest any of these meals again, or close variations of them: ${avoid.join('; ')}.` : '',
+    'items_used may only contain names copied exactly from my list. Everything else the meal needs goes in items_missing.',
+    'main_ingredients: the 2 ingredients that define the meal.',
+    'Return JSON only, with each meal on its own line: {"meals": [{"name": "", "description": "", "main_ingredients": ["", ""], "items_used": [], "items_missing": []}]}.',
+  ].filter(Boolean).join('\n');
+}
 
 // Scan prompt v3, exactly as tested in Phase 0 (docs/phase0-results.md).
 // Only the area word changes. Change it only after re-running the Phase 0 photos.
@@ -56,7 +125,18 @@ export default {
     }
 
     try {
+      if (route === 'GET /api/state') return reply(await loadState(env));
       if (route === 'GET /api/inventory') return reply({ items: await listInventory(env) });
+      if (route === 'PUT /api/settings') return await saveSettings(request, env);
+      if (route === 'POST /api/dislikes') return await addDislike(request, env);
+      if (route === 'POST /api/generate') return await generate(request, env);
+      if (route === 'POST /api/period') return await pickMeal(request, env);
+      if (route === 'POST /api/period/new') return await newPeriod(request, env);
+      const dislike = url.pathname.match(/^\/api\/dislikes\/(\d+)$/);
+      if (request.method === 'DELETE' && dislike) return await removeDislike(Number(dislike[1]), env);
+      const period = url.pathname.match(/^\/api\/period\/(\d+)$/);
+      if (request.method === 'DELETE' && period) return await unpickMeal(Number(period[1]), env);
+      if (request.method === 'PATCH' && period) return await updatePeriodMeal(Number(period[1]), request, env);
       if (route === 'POST /api/inventory') return await addManual(request, env);
       if (route === 'POST /api/scan') return await scan(request, env);
       if (route === 'POST /api/scan/confirm') return await confirmScan(request, env);
@@ -204,12 +284,12 @@ async function scan(request, env) {
       answer = await callModel(env, content, 8000);
     } catch (err) {
       lastProblem = err.message;
-      log('scan_attempt_failed', { area: body.area, attempt, problem: lastProblem });
+      log('scan_attempt_failed', { area: body.area, attempt, problem: lastProblem, seconds: err.seconds });
       if (!err.retryable) break;
       continue;
     }
     const result = parseScan(answer.text);
-    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens };
+    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens, seconds: answer.seconds };
     if (result.ok) {
       log('scan', {
         area: body.area, attempt, retake: result.retake,
@@ -270,8 +350,18 @@ function parseScan(text) {
 // Returns { text, usage }. Throws an Error with .retryable on failure.
 // ---------------------------------------------------------------------------
 
-async function callModel(env, content, maxTokens) {
+// options.schema:   lock the reply to this JSON shape (structured outputs).
+// options.noThinking: skip Haiku 5.5's thinking step, which is on by default
+//   and made Generate slow (about 4,000 hidden tokens per call).
+// Returns { text, usage, seconds }; errors carry seconds too, for the logs.
+async function callModel(env, content, maxTokens, options = {}) {
   if (!env.ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY secret is not set'), { retryable: false });
+
+  const started = Date.now();
+  const seconds = () => Math.round((Date.now() - started) / 100) / 10;
+  const request = { model: MODEL, max_tokens: maxTokens, messages: [{ role: 'user', content }] };
+  if (options.noThinking) request.thinking = { type: 'disabled' };
+  if (options.schema) request.output_config = { format: { type: 'json_schema', schema: options.schema } };
 
   let res;
   try {
@@ -284,15 +374,11 @@ async function callModel(env, content, maxTokens) {
         'x-api-key': env.ANTHROPIC_API_KEY,
         'anthropic-version': API_VERSION,
       },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: maxTokens,
-        messages: [{ role: 'user', content }],
-      }),
+      body: JSON.stringify(request),
       signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     });
   } catch (err) {
-    throw Object.assign(new Error(`model request failed: ${err.name}`), { retryable: true });
+    throw Object.assign(new Error(`model request failed: ${err.name}`), { retryable: true, seconds: seconds() });
   }
 
   if (!res.ok) {
@@ -301,15 +387,327 @@ async function callModel(env, content, maxTokens) {
     const retryable = res.status === 429 || res.status >= 500;
     let detail = '';
     try { detail = (await res.json()).error.type; } catch { /* body was not JSON */ }
-    throw Object.assign(new Error(`model returned HTTP ${res.status} ${detail}`.trim()), { retryable });
+    throw Object.assign(new Error(`model returned HTTP ${res.status} ${detail}`.trim()), { retryable, seconds: seconds() });
   }
 
   const data = await res.json();
   if (data.stop_reason === 'refusal' || data.stop_reason === 'max_tokens') {
-    throw Object.assign(new Error(`model stopped early: ${data.stop_reason}`), { retryable: true });
+    throw Object.assign(new Error(`model stopped early: ${data.stop_reason}`), { retryable: true, seconds: seconds() });
   }
   const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-  return { text, usage: data.usage || {} };
+  return { text, usage: data.usage || {}, seconds: seconds() };
+}
+
+// ---------------------------------------------------------------------------
+// Everything the app needs at start-up, in one request.
+// ---------------------------------------------------------------------------
+
+async function loadState(env) {
+  const [items, settings, dislikes, ideas, period] = await Promise.all([
+    listInventory(env), getSettings(env), listDislikes(env), listIdeaSets(env), listPeriod(env),
+  ]);
+  return {
+    items,
+    settings: { diet: settings.diet, servings: Number(settings.servings) },
+    dislikes,
+    ideas,
+    period,
+    cooldownUntil: cooldownUntil(settings),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Settings and dislikes
+// ---------------------------------------------------------------------------
+
+async function getSettings(env) {
+  const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
+  const settings = { ...DEFAULT_SETTINGS };
+  for (const row of results) settings[row.key] = row.value;
+  return settings;
+}
+
+function putSetting(env, key, value) {
+  return env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+    .bind(key, String(value));
+}
+
+async function saveSettings(request, env) {
+  const body = await readJson(request);
+  const statements = [];
+  if (body.diet !== undefined) {
+    if (!DIETS.includes(body.diet)) throw new BadRequest('Unknown diet.');
+    statements.push(putSetting(env, 'diet', body.diet));
+  }
+  if (body.servings !== undefined) {
+    if (!Number.isInteger(body.servings) || body.servings < 1 || body.servings > 12) throw new BadRequest('Servings must be 1 to 12.');
+    statements.push(putSetting(env, 'servings', body.servings));
+  }
+  if (!statements.length) throw new BadRequest('Nothing to save.');
+  await env.DB.batch(statements);
+  log('settings', { diet: body.diet, servings: body.servings });
+  const settings = await getSettings(env);
+  return reply({ settings: { diet: settings.diet, servings: Number(settings.servings) } });
+}
+
+async function listDislikes(env) {
+  const { results } = await env.DB.prepare('SELECT id, name FROM dislikes ORDER BY name COLLATE NOCASE').all();
+  return results;
+}
+
+// Input control: trimmed, 1 to 40 characters, no duplicates (any case), at
+// most 50 in the list. Dislikes go into every meal prompt, so the list is
+// kept short and plain.
+async function addDislike(request, env) {
+  const body = await readJson(request);
+  const name = cleanName(body.name, MAX_DISLIKE);
+  if (!name) throw new BadRequest(`A dislike must be 1 to ${MAX_DISLIKE} characters.`);
+  const count = await env.DB.prepare('SELECT count(*) AS n FROM dislikes').first('n');
+  const existing = await env.DB.prepare('SELECT id FROM dislikes WHERE name = ? COLLATE NOCASE').bind(name).first();
+  if (!existing) {
+    if (count >= MAX_DISLIKES) throw new BadRequest(`The list is full (${MAX_DISLIKES}). Remove one first.`);
+    await env.DB.prepare('INSERT INTO dislikes (name, added) VALUES (?, ?)').bind(name, now()).run();
+    log('dislike_add', { name });
+  }
+  return reply({ dislikes: await listDislikes(env) });
+}
+
+async function removeDislike(id, env) {
+  const row = await env.DB.prepare('SELECT name FROM dislikes WHERE id = ?').bind(id).first();
+  if (row) {
+    await env.DB.prepare('DELETE FROM dislikes WHERE id = ?').bind(id).run();
+    log('dislike_remove', { id, name: row.name });
+  }
+  return reply({ dislikes: await listDislikes(env) });
+}
+
+// ---------------------------------------------------------------------------
+// Meal ideas
+// ---------------------------------------------------------------------------
+
+function mealFromRow(row) {
+  return {
+    id: row.id, name: row.name, description: row.description, meal_type: row.meal_type, diet: row.diet,
+    main_ingredients: JSON.parse(row.main_ingredients),
+    items_used: JSON.parse(row.items_used),
+    items_missing: JSON.parse(row.items_missing),
+  };
+}
+
+async function getMeals(env, ids) {
+  if (!ids.length) return [];
+  const { results } = await env.DB
+    .prepare(`SELECT * FROM meals WHERE id IN (${ids.map(() => '?').join(',')})`)
+    .bind(...ids).all();
+  const byId = new Map(results.map(r => [r.id, mealFromRow(r)]));
+  return ids.map(id => byId.get(id)).filter(Boolean);
+}
+
+// { "Keto|Dinner": [meal, ...], ... }
+async function listIdeaSets(env) {
+  const { results } = await env.DB.prepare('SELECT diet, meal_type, meal_ids FROM idea_sets').all();
+  const ideas = {};
+  for (const row of results) ideas[`${row.diet}|${row.meal_type}`] = await getMeals(env, JSON.parse(row.meal_ids));
+  return ideas;
+}
+
+function cooldownUntil(settings) {
+  const last = Date.parse(settings.generate_at || '');
+  return Number.isFinite(last) ? last + GENERATE_COOLDOWN_MS : 0;
+}
+
+// Generate New Ideas: replaces all the ideas on screen with new ones (C3).
+// Picked meals are not affected: they live in the Current Period (Cook).
+async function generate(request, env) {
+  const body = await readJson(request);
+  if (!MEAL_TYPES.includes(body.mealType)) throw new BadRequest('Unknown meal type.');
+  if (!DIETS.includes(body.diet)) throw new BadRequest('Unknown diet.');
+  const hint = typeof body.hint === 'string' ? body.hint.trim().replace(/\s+/g, ' ').slice(0, MAX_HINT) : '';
+  const need = IDEAS_SHOWN;
+
+  // The 1-minute wait, enforced here as well as on the phone, so the AI
+  // can't be called faster than that whatever the phone does.
+  const settings = await getSettings(env);
+  const until = cooldownUntil(settings);
+  if (Date.now() < until) {
+    log('rejected', { route: 'generate', reason: 'cooldown' });
+    return reply({ error: 'Please wait a moment before generating again.', cooldownUntil: until }, 429);
+  }
+  const startedAt = now();
+  await putSetting(env, 'generate_at', startedAt).run();
+
+  const items = (await listInventory(env)).map(i => i.name);
+  const dislikes = (await listDislikes(env)).map(d => d.name);
+  const { results: pastRows } = await env.DB
+    .prepare('SELECT name FROM meals WHERE diet = ? AND meal_type = ? ORDER BY id DESC LIMIT ?')
+    .bind(body.diet, body.mealType, AVOID_LIMIT).all();
+  const avoid = [...new Set(pastRows.map(r => r.name))];
+
+  const prompt = mealPrompt({ count: need + EXTRA_IDEAS, mealType: body.mealType, diet: body.diet, dislikes, items, hint, avoid });
+  const content = [{ type: 'text', text: prompt }];
+
+  let lastProblem = '';
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let answer;
+    try {
+      answer = await callModel(env, content, 16000, { schema: MEALS_SCHEMA, noThinking: true });
+    } catch (err) {
+      lastProblem = err.message;
+      log('generate_attempt_failed', { attempt, problem: lastProblem, seconds: err.seconds });
+      if (!err.retryable) break;
+      continue;
+    }
+    const usage = { input_tokens: answer.usage.input_tokens, output_tokens: answer.usage.output_tokens, seconds: answer.seconds };
+    const parsed = parseMeals(answer.text, { items, dislikes, avoid });
+    if (!parsed.ok) {
+      lastProblem = parsed.problem;
+      log('generate_attempt_failed', { attempt, problem: lastProblem, ...usage });
+      continue;
+    }
+    const fresh = parsed.meals.slice(0, need);
+    // Save the new meals and the new idea set in one all-or-nothing batch.
+    const inserts = fresh.map(m => env.DB
+      .prepare(`INSERT INTO meals (name, description, meal_type, diet, main_ingredients, items_used, items_missing, prompt_version, created)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+      .bind(m.name, m.description, body.mealType, body.diet, JSON.stringify(m.main_ingredients),
+        JSON.stringify(m.items_used), JSON.stringify(m.items_missing), MEAL_PROMPT_VERSION, startedAt));
+    const results = inserts.length ? await env.DB.batch(inserts) : [];
+    const ids = results.map(r => r.results[0].id);
+    await env.DB.prepare(`INSERT INTO idea_sets (diet, meal_type, meal_ids) VALUES (?, ?, ?)
+        ON CONFLICT (diet, meal_type) DO UPDATE SET meal_ids = excluded.meal_ids`)
+      .bind(body.diet, body.mealType, JSON.stringify(ids)).run();
+    log('generate', {
+      meal_type: body.mealType, diet: body.diet, hint: Boolean(hint), attempt,
+      returned: parsed.returned, added: fresh.length,
+      dropped_dislike: parsed.droppedDislike, dropped_repeat: parsed.droppedRepeat, dropped_invalid: parsed.droppedInvalid,
+      moved_to_missing: parsed.movedToMissing, ...usage,
+    });
+    return reply({ ideas: await getMeals(env, ids), cooldownUntil: cooldownUntil({ generate_at: startedAt }) });
+  }
+  return reply({ error: "Couldn't get new ideas. Your current ideas are unchanged.", cooldownUntil: cooldownUntil({ generate_at: startedAt }) }, 502);
+}
+
+// Check the model's meal list. Returns { ok: true, meals, counts } or { ok: false, problem }.
+// Controls, in code:
+//   - Any meal that mentions a dislike anywhere is dropped (the prompt also says so).
+//   - A meal matching one already shown is dropped, so new ideas are new.
+//   - items_used must be names from my kitchen; anything else moves to
+//     items_missing, so it lands on the shopping list (R11).
+function parseMeals(text, { items, dislikes, avoid }) {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return { ok: false, problem: 'no JSON in reply' };
+  let data;
+  try { data = JSON.parse(text.slice(start, end + 1)); } catch { return { ok: false, problem: 'reply was not valid JSON' }; }
+  if (!data || !Array.isArray(data.meals)) return { ok: false, problem: 'meals list missing' };
+
+  const have = new Map(items.map(n => [n.toLowerCase(), n]));
+  const seen = new Set(avoid.map(n => n.toLowerCase()));
+  const terms = dislikes.map(dislikeTerm).filter(Boolean);
+  const out = { ok: true, meals: [], returned: data.meals.length, droppedDislike: 0, droppedRepeat: 0, droppedInvalid: 0, movedToMissing: 0 };
+
+  for (const raw of data.meals.slice(0, 20)) {
+    const name = cleanName(raw && raw.name, 80);
+    const list = v => (Array.isArray(v) ? v : []).map(x => cleanName(x, MAX_NAME)).filter(Boolean).slice(0, 30);
+    if (!name) { out.droppedInvalid++; continue; }
+    const description = typeof raw.description === 'string' ? raw.description.trim().slice(0, MAX_DESCRIPTION) : '';
+    const used = [];
+    const missing = list(raw.items_missing);
+    for (const n of list(raw.items_used)) {
+      if (have.has(n.toLowerCase())) used.push(have.get(n.toLowerCase()));
+      else { missing.push(n); out.movedToMissing++; }
+    }
+    let main = list(raw.main_ingredients).slice(0, 2);
+    if (main.length < 2) main = [...main, ...used, ...missing].filter((v, i, a) => a.indexOf(v) === i).slice(0, 2);
+    if (!used.length && !missing.length) { out.droppedInvalid++; continue; }
+
+    const words = [name, description, ...main, ...used, ...missing].join(' | ').toLowerCase();
+    if (terms.some(t => words.includes(t))) { out.droppedDislike++; continue; }
+    if (seen.has(name.toLowerCase())) { out.droppedRepeat++; continue; }
+    seen.add(name.toLowerCase());
+    out.meals.push({ name, description, main_ingredients: main, items_used: used, items_missing: missing });
+  }
+  if (!out.meals.length) return { ok: false, problem: 'no usable meals in reply' };
+  return out;
+}
+
+// "Mushrooms" should also catch "mushroom", "Tomatoes" catch "tomato".
+function dislikeTerm(name) {
+  let t = name.toLowerCase().trim();
+  if (t.endsWith('oes')) t = t.slice(0, -2);
+  else if (t.endsWith('s') && !t.endsWith('ss') && t.length > 3) t = t.slice(0, -1);
+  return t;
+}
+
+// ---------------------------------------------------------------------------
+// The Current Period
+// ---------------------------------------------------------------------------
+
+async function listPeriod(env) {
+  const { results } = await env.DB
+    .prepare('SELECT id, meal_id, servings, status, carried FROM period_meals ORDER BY id').all();
+  const meals = await getMeals(env, [...new Set(results.map(r => r.meal_id))]);
+  const byId = new Map(meals.map(m => [m.id, m]));
+  return results.map(r => ({ id: r.id, meal: byId.get(r.meal_id), servings: r.servings, status: r.status, carried: Boolean(r.carried) }))
+    .filter(p => p.meal);
+}
+
+async function pickMeal(request, env) {
+  const body = await readJson(request);
+  if (!Number.isInteger(body.mealId)) throw new BadRequest('Unknown meal.');
+  if (!Number.isInteger(body.servings) || body.servings < 1 || body.servings > 12) throw new BadRequest('Servings must be 1 to 12.');
+  const meal = await env.DB.prepare('SELECT id, name FROM meals WHERE id = ?').bind(body.mealId).first();
+  if (!meal) throw new BadRequest('Unknown meal.');
+  const already = await env.DB.prepare("SELECT id FROM period_meals WHERE meal_id = ? AND status = 'chosen'").bind(meal.id).first();
+  if (!already) {
+    await env.DB.prepare("INSERT INTO period_meals (meal_id, servings, status, carried, added) VALUES (?, ?, 'chosen', 0, ?)")
+      .bind(meal.id, body.servings, now()).run();
+    log('pick', { meal: meal.name, servings: body.servings });
+  }
+  return reply({ period: await listPeriod(env) });
+}
+
+async function unpickMeal(id, env) {
+  const row = await env.DB.prepare('SELECT meal_id FROM period_meals WHERE id = ?').bind(id).first();
+  if (row) {
+    await env.DB.prepare('DELETE FROM period_meals WHERE id = ?').bind(id).run();
+    log('unpick', { id });
+  }
+  return reply({ period: await listPeriod(env) });
+}
+
+async function updatePeriodMeal(id, request, env) {
+  const body = await readJson(request);
+  const statements = [];
+  if (body.servings !== undefined) {
+    if (!Number.isInteger(body.servings) || body.servings < 1 || body.servings > 12) throw new BadRequest('Servings must be 1 to 12.');
+    statements.push(env.DB.prepare('UPDATE period_meals SET servings = ? WHERE id = ?').bind(body.servings, id));
+  }
+  if (body.status !== undefined) {
+    if (!['chosen', 'cooked'].includes(body.status)) throw new BadRequest('Unknown status.');
+    statements.push(env.DB.prepare('UPDATE period_meals SET status = ? WHERE id = ?').bind(body.status, id));
+  }
+  if (!statements.length) throw new BadRequest('Nothing to save.');
+  await env.DB.batch(statements);
+  log('period_update', { id, servings: body.servings, status: body.status });
+  return reply({ period: await listPeriod(env) });
+}
+
+// Start a new Period: keep only the uncooked meals you chose to carry over,
+// marked as carried. One all-or-nothing batch.
+async function newPeriod(request, env) {
+  const body = await readJson(request);
+  const carry = Array.isArray(body.carryIds) ? body.carryIds.filter(Number.isInteger) : [];
+  const marks = carry.map(() => '?').join(',');
+  const statements = carry.length
+    ? [
+        env.DB.prepare(`DELETE FROM period_meals WHERE NOT (id IN (${marks}) AND status = 'chosen')`).bind(...carry),
+        env.DB.prepare('UPDATE period_meals SET carried = 1').bind(),
+      ]
+    : [env.DB.prepare('DELETE FROM period_meals')];
+  const results = await env.DB.batch(statements);
+  log('new_period', { carried: carry.length, removed: results[0].meta.changes });
+  return reply({ period: await listPeriod(env) });
 }
 
 // ---------------------------------------------------------------------------
@@ -327,10 +725,10 @@ async function readJson(request) {
 }
 
 // Trim, squeeze spaces, and enforce the length limit. Returns null if unusable.
-function cleanName(value) {
+function cleanName(value, max = MAX_NAME) {
   if (typeof value !== 'string') return null;
   const name = value.trim().replace(/\s+/g, ' ');
-  return name && name.length <= MAX_NAME ? name : null;
+  return name && name.length <= max ? name : null;
 }
 
 function now() {
