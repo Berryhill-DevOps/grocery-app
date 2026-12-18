@@ -100,6 +100,7 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Ideas are sorted: fewest missing first, then fewest ingredients, then A to Z.
 - [ ] Tap a card: the full description shows, not cut off.
 - [ ] Generate again: all 6 cards are new, not repeats. Your picks are still on Cook, and the pop-up says "Picked ideas added to Period!" (not shown if nothing was picked).
+- [ ] After Generate, the countdown starts at 30 seconds. Tapping right after it ends works.
 - [ ] Generate 3 or 4 times in a row (after each countdown). Each comes back in a few seconds. In Observability, each `generate` line shows `attempt: 1` and `seconds` under 15.
 - [ ] Cook: tap a meal to open its ingredients. Servings − / + works there and is saved.
 - [ ] A hint like "soups" changes the ideas.
@@ -136,7 +137,7 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Tapping "Add an item by hand" shows Fridge, Freezer, Pantry with Fridge selected. Tapping a location selects it and keeps them open. They hide after Add, or when you tap away from the field.
 - [ ] Upload Photo has a Freezer button. "Skipping is fine" is gone.
 - [ ] Cancel on the confirm step discards the scan, and On Hand doesn't change.
-- [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 60-second countdown.
+- [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 30-second countdown.
 - [ ] Switching diet or meal type shows the last ideas for that pair, or blank, and never generates.
 - [ ] Cards show 2 main ingredients and the Missing count. Pick adds the meal. Tapping the card opens all ingredients and what's missing.
 - [ ] Cook: "Start a new Period" asks to confirm (No changes nothing), then lists only uncooked meals to carry over. Cancel on the second prompt also changes nothing.
