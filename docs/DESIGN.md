@@ -115,10 +115,10 @@ The app removes something from my shopping list only when there is good evidence
 **On-hand rules (proposed to meet R10 and R11)**
 
 1. An item counts as on hand only after I confirm it from a photo or add it myself.
-2. A Kitchen item is on hand; low counts as none, so it isn't in the Kitchen at all. On the List: an item not in the Kitchen is To buy. If it has a typed amount, the List compares it with the total the meals need (lb and oz convert, and so do cup, tbsp and tsp): enough means on hand, short means To buy showing the total needed. With no amount, or units that can't be compared, an item used by 1 meal is on hand and one shared by 2 or more meals is To buy with a "check" note. A carried-over meal's items are To buy with "check".
+2. A Kitchen item is on hand; low counts as none, so it isn't in the Kitchen at all. On the List: an item not in the Kitchen is To buy. If it has a typed amount, the List compares it with the total the meals need (lb and oz convert, and so do cup, tbsp and tsp): enough means on hand, short means To buy showing the total needed. If the item sits in two areas, their typed amounts add up; if either row has no amount, it counts as no amount. A typed amount with only "to taste" needs counts as enough. With no amount, or units that can't be compared, an item used by 1 meal is on hand and one shared by 2 or more meals is To buy with a "check" note. A carried-over meal's items are To buy with "check".
 3. A new scan of one area adds to what is already on hand there. An item already listed in that area is not added again; a typed amount stays. Nothing is removed by a scan: items leave only through Remove or cooking. A photo never sets a number, because it can't tell 2 lb from 3 lb (Phase 4 answer 1); only I type amounts. Cooking does not subtract from a typed amount: it removes the item as in rule 4.
 4. Marking a meal cooked opens a "Still have any of these?" full screen (like the scan review, bottom bar hidden) listing the kitchen items whose names exactly match its ingredients (any capitalization, any area; "spaghetti" does not match "spaghetti pasta"), each with its area, with spices and oils (staples) ticked. Done marks the meal cooked and removes the unticked items. Cancel changes nothing: the meal stays uncooked and the kitchen is untouched. If no kitchen items match, the meal is marked cooked with no question.
-5. Undo restores exactly the rows cooking removed (same area and amount) if I marked the wrong meal.
+5. Undo restores exactly the rows cooking removed (same area, and any typed amount) if I marked the wrong meal.
 6. Items bought at pickup count only after the next photo or manual add.
 7. "Have it" on the List adds the item to the kitchen in the area I choose (Fridge is selected first). Unlike manual add, it checks only that area: if the item is already there nothing changes; if it is only in another area, a second row is added. "Buy it" keeps an item on the buy list without changing the kitchen. Both taps last until a new Period.
 
@@ -239,7 +239,7 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 5 | Review | Fridge, Freezer and Pantry choice buttons (upload, manual add, Have it) use their area's color; "check" on the List is an orange pill like low and unsure; dislikes spaced like Kitchen items |
 | 5 | C10 | Meal prompt v5: new ideas are clearly different dishes from the meals on Cook (same protein is fine), and Kitchen items those meals use count as spoken for. They stay in the Kitchen until cooked |
 | 5 | C11 | Ideas: the diet buttons become one dropdown; the colored meal-type buttons stay |
-| 5 | C12 | Kitchen: no enough / low / unsure (low counts as none), optional typed amount per item. List: typed amounts are compared with what meals need; a shared item with no amount gets "check", and Buy it removes it. Supersedes C7's amount colors |
+| 5 | C12 | Kitchen: no enough / low / unsure (low counts as none), optional typed amount per item. List: typed amounts are compared with what meals need; a shared item with no amount gets "check", and Buy it removes it. Supersedes C7's amount colors (orange and yellow remain only on the scan-review hints) |
 
 ## Open decisions
 
