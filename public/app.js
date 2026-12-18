@@ -524,7 +524,7 @@ function saveButton(action, label) {
   return `<button class="primary" data-action="${action}" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : label}</button>`;
 }
 
-// Meal details and "Still have any of these?" are full screens, like the
+// Meal details, "Still have any of these?" and the carry-over list are full screens, like the
 // scan review (Phase 2 C2): a long list scrolls with the page, never inside
 // a pop-up, because iPhones can miss taps in an inner scroll area when the
 // page is zoomed. The bottom bar is hidden, so only their buttons leave them.
@@ -551,6 +551,16 @@ function stillHaveScreen() {
       ${saveButton('still-have-done', 'Done')}</div></div>`;
 }
 
+function carryScreen() {
+  // Only shown when at least one meal is uncooked (C6).
+  const rows = state.chosen.map((c, i) => ({ c, i })).filter(x => x.c.status === 'chosen').map(({ c, i }) =>
+    `<label class="row"><input type="checkbox" class="carry" data-i="${i}" ${state.carryTicked.has(c.id) ? 'checked' : ''}> ${esc(c.meal.name)}</label>`).join('');
+  return `<h2>Carry over uncooked meals?</h2><div class="card">
+    <p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}
+    <div class="buttons"><button data-action="period-cancel">Cancel</button>
+      ${saveButton('period-carry', 'Start a new Period')}</div></div>`;
+}
+
 // Short pop-ups (yes/no questions) drawn over the current screen. Each
 // closes only through its own buttons, never by a tap outside it.
 function overlay() {
@@ -566,16 +576,6 @@ function overlay() {
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Start a new Period?</h3>
       <div class="buttons"><button data-action="period-cancel">Cancel</button>
         ${saveButton('period-yes', 'Start a new Period')}</div></div></div>`;
-  }
-  if (state.periodStep === 'carry') {
-    const uncooked = state.chosen.map((c, i) => ({ c, i })).filter(x => x.c.status === 'chosen');
-    const rows = uncooked.map(({ c, i }) =>
-      `<label class="row"><input type="checkbox" class="carry" data-i="${i}" ${state.carryTicked.has(c.id) ? 'checked' : ''}> ${esc(c.meal.name)}</label>`).join('');
-    // Only shown when at least one meal is uncooked (C6).
-    return `<div class="overlay"><div class="sheet" data-sheet><h3>Carry over uncooked meals?</h3>
-      <p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}
-      <div class="buttons"><button data-action="period-cancel">Cancel</button>
-        ${saveButton('period-carry', 'Start a new Period')}</div></div></div>`;
   }
   return '';
 }
@@ -692,7 +692,6 @@ async function scanPhotos(files, area) {
       could_not_identify: merged.could_not_identify,
       unread: files.length - read.length,
     };
-    window.scrollTo(0, 0);
   } finally {
     state.scanning = false;
     render();
@@ -903,9 +902,11 @@ function render() {
       <div class="buttons"><button class="primary" data-action="passcode-save">Save</button></div></div>`;
     return;
   }
-  // Full screens (scan review, meal details, Still have): the bottom bar is
-  // hidden, so the only ways out are their own buttons.
-  const full = state.scan ? scanReview : state.stillHave ? stillHaveScreen : state.detailId !== null ? mealDetail : null;
+  // Full screens (scan review, meal details, Still have, carry-over): the
+  // bottom bar is hidden, so the only ways out are their own buttons. All of
+  // them return you to the spot on the page you left.
+  const full = state.scan ? scanReview : state.stillHave ? stillHaveScreen
+    : state.periodStep === 'carry' ? carryScreen : state.detailId !== null ? mealDetail : null;
   document.body.classList.toggle('reviewing', Boolean(full));
   const name = currentScreen();
   $('#title').textContent = state.scan ? 'Kitchen' : name[0].toUpperCase() + name.slice(1);

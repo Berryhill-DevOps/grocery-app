@@ -64,7 +64,7 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 | Cook | The Current Period: picked meals with servings, mark cooked, undo, and "Start a new Period". Tapping a meal opens the same ingredients window as Ideas |
 | Settings (☰ menu) | Default diet, dislikes, default servings |
 
-**Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
+**Current Period.** Picked meals belong to the Current Period, which has no dates. "Start a new Period" asks to confirm, then asks on a full screen which uncooked meals to carry over (any or none). If every meal was cooked, it skips that question and starts the new Period. Carried-over meals' ingredients go on the list with a "check" note, because whether they are still on hand is unsure (R11).
 
 ## Architecture, AI use and data
 
@@ -225,7 +225,7 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 4 | C6 | New Period skips the carry-over question when every meal is cooked |
 | 4 | C7 | "Still have any of these?" comes before cooking; Cancel changes nothing |
 | — | Dec 18 review | Doc brought in line with the Phase 4 code; no code changed |
-| 4 | Review | Pop-ups made consistent: Cancel plus a named button, no tap-outside close, "Saving…" while saving, one "Start a new Period" label. Meal details and "Still have" are full screens like the scan review, so long lists never scroll inside a pop-up |
+| 4 | Review | Pop-ups made consistent: Cancel plus a named button, no tap-outside close, "Saving…" while saving, one "Start a new Period" label. Meal details, "Still have" and the carry-over list are full screens like the scan review, so long lists never scroll inside a pop-up; all full screens return you to where you were |
 
 ## Open decisions
 
