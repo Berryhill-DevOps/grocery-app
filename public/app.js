@@ -456,7 +456,7 @@ const screens = {
       shown.add(k);
       let row = `<div class="card"><div class="row"><div class="grow">${esc(l.name)}
           ${l.amount ? `<strong>${esc(l.amount)}</strong>` : ''}
-          ${l.check ? '<span class="check">check</span>' : ''}
+          ${l.check ? '<span class="amt amt-low check">check</span>' : ''}
           <div class="muted">for ${l.meals.map(esc).join(', ')}</div></div>${button}</div>`;
       if (open) {
         row += `<p class="muted">Add to your kitchen in:</p>${areaButtons('have-area', state.haveArea)}
@@ -496,7 +496,7 @@ const screens = {
       <h2>Dislikes</h2><div class="card">`;
     if (!state.dislikes.length) html += `<p class="muted">None yet.</p>`;
     for (const d of state.dislikes) {
-      html += `<div class="row"><span class="grow">${esc(d.name)}</span>
+      html += `<div class="row item"><span class="grow">${esc(d.name)}</span>
         <button class="small" data-action="dislike-remove" data-id="${d.id}" aria-label="Remove ${esc(d.name)}">✕</button></div>`;
     }
     html += `<div class="row"><input type="text" class="grow" id="dislike-add" maxlength="${MAX_DISLIKE}" placeholder="Add a dislike" value="${esc(state.dislikeText)}">

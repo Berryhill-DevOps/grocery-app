@@ -58,7 +58,6 @@
     .row { display: flex; align-items: center; gap: 10px; }
     .row > .grow { flex: 1; min-width: 0; }
     .muted { color: var(--muted); font-size: 15px; }
-    .check { color: var(--warn); font-size: 14px; font-weight: 600; }
     .fake { background: #fff6d6; border: 1px solid #ecd98a; border-radius: 8px; padding: 6px 10px; font-size: 14px; margin: 8px 0; }
     button, select, input[type=text], input[type=password], input[type=number], textarea {
       font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: 10px 12px; background: #fff; color: var(--text);
@@ -114,8 +113,12 @@
     .seg button[data-type=Lunch] { --tint: #e2f4da; --strong: #86c972; }
     .seg button[data-type=Dinner] { --tint: #e8e4fb; --strong: #a495ea; }
     .seg button[data-diet] { --tint: #dcf3ef; --strong: #5bbcae; }
-    .seg button[data-type], .seg button[data-diet] { background: var(--tint); border-color: var(--strong); color: var(--text); }
-    .seg button[data-type][aria-pressed=true], .seg button[data-diet][aria-pressed=true] { background: var(--strong); border-color: var(--strong); color: #1d1d1b; font-weight: 700; }
+    /* Area choice buttons use their area's color (matches the Kitchen sections). */
+    .seg button[data-area=fridge] { --tint: #e3f0fb; --strong: #8dbce6; }
+    .seg button[data-area=freezer] { --tint: #ebe8fb; --strong: #aa9feb; }
+    .seg button[data-area=pantry] { --tint: #fbf0de; --strong: #e2b56d; }
+    .seg button[data-type], .seg button[data-diet], .seg button[data-area] { background: var(--tint); border-color: var(--strong); color: var(--text); }
+    .seg button[data-type][aria-pressed=true], .seg button[data-diet][aria-pressed=true], .seg button[data-area][aria-pressed=true] { background: var(--strong); border-color: var(--strong); color: #1d1d1b; font-weight: 700; }
     button.generate {
       display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
       background: linear-gradient(135deg, #ffd08f, #ff9f45); border-color: #e0913a; color: #2b1600; font-weight: 800; font-size: 18px;
