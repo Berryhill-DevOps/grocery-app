@@ -600,7 +600,7 @@ async function generate(request, env) {
   const hint = typeof body.hint === 'string' ? body.hint.trim().replace(/\s+/g, ' ').slice(0, MAX_HINT) : '';
   const need = IDEAS_SHOWN;
 
-  // The 1-minute wait, enforced here as well as on the phone, so the AI
+  // The 30-second wait, enforced here as well as on the phone, so the AI
   // can't be called faster than that whatever the phone does.
   const settings = await getSettings(env);
   const until = cooldownUntil(settings);

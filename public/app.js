@@ -143,6 +143,7 @@ const state = {
   dislikes: [],             // [{ id, name }]
   dislikeText: '',
   detailId: null,           // meal open in the detail view
+  returnScroll: null,       // page position to go back to when a full screen closes
   chosen: [],               // Current Period (saved): [{ id, meal, servings, status: 'chosen'|'cooked', carried }]
   marks: {},                // item name (lower case) -> 'have' | 'buy' (List taps, saved)
   haveFor: null,            // item name whose "Have it" location choice is open
@@ -523,32 +524,36 @@ function saveButton(action, label) {
   return `<button class="primary" data-action="${action}" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : label}</button>`;
 }
 
-// Pop-up sheets drawn over the current screen. Every pop-up closes only
-// through its own buttons (Cancel/Close or the named action), never by a
-// tap outside it.
+// Meal details and "Still have any of these?" are full screens, like the
+// scan review (Phase 2 C2): a long list scrolls with the page, never inside
+// a pop-up, because iPhones can miss taps in an inner scroll area when the
+// page is zoomed. The bottom bar is hidden, so only their buttons leave them.
+function mealDetail() {
+  const m = findMeal(state.detailId);
+  const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
+  const need = m.items_missing.map(n => `<li>${esc(n)}</li>`).join('');
+  return `<h2>${esc(m.name)}</h2><div class="card"><p class="muted">${esc(m.description)}</p>
+    <h3>All ingredients</h3><ul>${have}${need}</ul>
+    <h3>Missing (${m.items_missing.length})</h3>
+    ${m.items_missing.length ? `<ul>${need}</ul>` : '<p>Nothing. You have everything.</p>'}
+    <button class="primary" data-action="close-sheet">Close</button></div>`;
+}
+
+function stillHaveScreen() {
+  // C7: nothing leaves the Kitchen until Done. Cancel leaves the meal uncooked.
+  // C4: the area shows on each line, so an item kept in two areas is clear.
+  const rows = state.stillHave.items.map((item, i) =>
+    `<label class="row"><input type="checkbox" class="still-have" data-i="${i}" ${item.ticked ? 'checked' : ''}> ${esc(item.name)}
+      <span class="muted">· ${AREA_LABEL[item.area] || ''}</span></label>`).join('');
+  return `<h2>Still have any of these?</h2><div class="card">
+    <p class="muted">Marking this meal cooked removes these from your kitchen. Select any you still have.</p>${rows}
+    <div class="buttons"><button data-action="still-have-cancel">Cancel</button>
+      ${saveButton('still-have-done', 'Done')}</div></div>`;
+}
+
+// Short pop-ups (yes/no questions) drawn over the current screen. Each
+// closes only through its own buttons, never by a tap outside it.
 function overlay() {
-  if (state.detailId !== null) {
-    const m = findMeal(state.detailId);
-    const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
-    const need = m.items_missing.map(n => `<li>${esc(n)}</li>`).join('');
-    return `<div class="overlay"><div class="sheet" data-sheet>
-      <h3>${esc(m.name)}</h3><p class="muted">${esc(m.description)}</p>
-      <h2>All ingredients</h2><ul>${have}${need}</ul>
-      <h2>Missing (${m.items_missing.length})</h2>
-      ${m.items_missing.length ? `<ul>${need}</ul>` : '<p>Nothing. You have everything.</p>'}
-      <button class="primary" data-action="close-sheet">Close</button></div></div>`;
-  }
-  if (state.stillHave) {
-    // C7: nothing leaves the Kitchen until Done. Cancel leaves the meal uncooked.
-    // C4: the area shows on each line, so an item kept in two areas is clear.
-    const rows = state.stillHave.items.map((item, i) =>
-      `<label class="row"><input type="checkbox" class="still-have" data-i="${i}" ${item.ticked ? 'checked' : ''}> ${esc(item.name)}
-        <span class="muted">· ${AREA_LABEL[item.area] || ''}</span></label>`).join('');
-    return `<div class="overlay"><div class="sheet" data-sheet><h3>Still have any of these?</h3>
-      <p class="muted">Marking this meal cooked removes these from your kitchen. Select any you still have.</p>${rows}
-      <div class="buttons"><button data-action="still-have-cancel">Cancel</button>
-        ${saveButton('still-have-done', 'Done')}</div></div></div>`;
-  }
   if (state.clearArea) {
     const label = AREA_LABEL[state.clearArea];
     const count = state.inventory.filter(i => i.area === state.clearArea).length;
@@ -898,17 +903,21 @@ function render() {
       <div class="buttons"><button class="primary" data-action="passcode-save">Save</button></div></div>`;
     return;
   }
-  // While a scan is being reviewed, the review is the whole screen and the
-  // bottom bar is hidden, so the only ways out are Cancel and Confirm.
-  document.body.classList.toggle('reviewing', Boolean(state.scan));
-  if (state.scan) {
-    $('#title').textContent = 'Kitchen';
-    $('#screen').innerHTML = scanReview();
+  // Full screens (scan review, meal details, Still have): the bottom bar is
+  // hidden, so the only ways out are their own buttons.
+  const full = state.scan ? scanReview : state.stillHave ? stillHaveScreen : state.detailId !== null ? mealDetail : null;
+  document.body.classList.toggle('reviewing', Boolean(full));
+  const name = currentScreen();
+  $('#title').textContent = state.scan ? 'Kitchen' : name[0].toUpperCase() + name.slice(1);
+  if (full) {
+    const opening = state.returnScroll === null;
+    if (opening) state.returnScroll = window.scrollY;
+    $('#screen').innerHTML = full();
+    if (opening) window.scrollTo(0, 0);
     return;
   }
-  const name = currentScreen();
-  $('#title').textContent = name[0].toUpperCase() + name.slice(1);
   $('#screen').innerHTML = screens[name]() + overlay();
+  if (state.returnScroll !== null) { window.scrollTo(0, state.returnScroll); state.returnScroll = null; }   // back where you were
   document.querySelectorAll('nav a').forEach(a => {
     if (a.getAttribute('href') === '#' + name) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');

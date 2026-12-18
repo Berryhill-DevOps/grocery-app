@@ -54,7 +54,7 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 6. **Review the shopping list.** Items the app thinks I have are moved to a separate, visible "Items on Hand" list, never dropped silently. "Buy it" moves one back. More photos can be added to narrow it further.
 7. **Trim by hand.** Tap "Have it" on a spice or anything else and choose where it lives (Fridge, Freezer or Pantry); it goes into the kitchen. "Buy it" puts an on-hand item back on the list.
 8. **Copy the list** and add the items in the Walmart app. In v1.0, Copy copies the buy list exactly as shown.
-9. **Later, mark meals cooked.** A "Still have any of these?" pop-up comes first; then the unticked items come off the kitchen (on-hand rule 4).
+9. **Later, mark meals cooked.** A "Still have any of these?" screen comes first; then the unticked items come off the kitchen (on-hand rule 4).
 
 | Screen | What it does |
 | --- | --- |
@@ -116,7 +116,7 @@ The app removes something from my shopping list only when there is good evidence
 1. An item counts as on hand only after I confirm it from a photo or add it myself.
 2. Only items marked "enough" are skipped. "Low" or "unsure" stays on the list with a "check" note.
 3. A new scan of one area adds to what is already on hand there. An item already listed in that area is not added again; it takes the newer scan's amount. Nothing is removed by a scan: items leave only through Remove or cooking. The kitchen keeps enough, low or unsure, never a number: a photo can't tell 2 lb from 3 lb (Phase 4 answer 1).
-4. Marking a meal cooked opens a "Still have any of these?" pop-up listing the kitchen items whose names exactly match its ingredients (any capitalization, any area; "spaghetti" does not match "spaghetti pasta"), each with its area, with spices and oils (staples) ticked. Done marks the meal cooked and removes the unticked items. Cancel changes nothing: the meal stays uncooked and the kitchen is untouched. If no kitchen items match, the meal is marked cooked with no pop-up.
+4. Marking a meal cooked opens a "Still have any of these?" full screen (like the scan review, bottom bar hidden) listing the kitchen items whose names exactly match its ingredients (any capitalization, any area; "spaghetti" does not match "spaghetti pasta"), each with its area, with spices and oils (staples) ticked. Done marks the meal cooked and removes the unticked items. Cancel changes nothing: the meal stays uncooked and the kitchen is untouched. If no kitchen items match, the meal is marked cooked with no question.
 5. Undo restores exactly the rows cooking removed (same area and amount) if I marked the wrong meal.
 6. Items bought at pickup count only after the next photo or manual add.
 7. "Have it" on the List adds the item to the kitchen as "enough" in the area I choose (Fridge is selected first). Unlike manual add, it checks only that area: if the item is already there it becomes "enough"; if it is only in another area, a second row is added. "Buy it" keeps an item on the buy list without changing the kitchen. Both taps last until a new Period.
@@ -225,6 +225,7 @@ Design changes made after the original plan. Change numbers (C1, C2…) restart 
 | 4 | C6 | New Period skips the carry-over question when every meal is cooked |
 | 4 | C7 | "Still have any of these?" comes before cooking; Cancel changes nothing |
 | — | Dec 18 review | Doc brought in line with the Phase 4 code; no code changed |
+| 4 | Review | Pop-ups made consistent: Cancel plus a named button, no tap-outside close, "Saving…" while saving, one "Start a new Period" label. Meal details and "Still have" are full screens like the scan review, so long lists never scroll inside a pop-up |
 
 ## Open decisions
 

@@ -99,7 +99,7 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] "Have it" asks Fridge, Freezer or Pantry (Fridge selected). Save moves it to Items on Hand and adds it to the Kitchen.
 - [ ] "Buy it" moves an on-hand item to the buy list. Both stay after closing the app.
 - [ ] Copy List: each line reads `name (amount)`. Paste into Notes to check.
-- [ ] Mark a meal cooked: a "Still have any of these?" pop-up lists its kitchen items with their areas, spices and oils already ticked. Cancel changes nothing. Done marks it cooked and removes only the unticked items.
+- [ ] Mark a meal cooked: a "Still have any of these?" full screen (bottom tabs hidden) lists its kitchen items with their areas, spices and oils already ticked. Cancel changes nothing. Done marks it cooked and removes only the unticked items.
 - [ ] Undo on that meal: the Kitchen is exactly as before.
 - [ ] Start a new Period: the "Have it" / "Buy it" taps are cleared.
 - [ ] Kitchen: Clear All on an area asks to confirm, then empties only that area.
