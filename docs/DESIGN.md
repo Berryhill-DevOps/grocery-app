@@ -48,8 +48,8 @@ One planning session runs from photos to a copied Walmart list. Counts and defau
 
 1. **Open and update photos.** Pick an area (Fridge, Freezer or Pantry), then take or choose up to 5 photos of it at once. Skipping is allowed. Each photo is read separately and the results are combined into one review pop-up: an item seen in two photos shows once, and if the photos disagree on the amount, the less certain one wins (unsure, then low, then enough). Photos that can't be read are dropped with the note "Unable to read photo(s). Unread photos were disregarded." Cancel discards the scan and saves nothing.
 2. **Confirm what was found.** The review opens on its own as a full screen; the bottom bar hides until Cancel or Confirm. AI lists the items, and Check All checks every box. I deselect mistakes and add anything missed. Unsure items start deselected.
-3. **Get meal options.** Pick Breakfast, Lunch or Dinner. About 10 complete-meal ideas for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing.
-4. **Change up the options.** "Generate New Ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 1 minute with a countdown (Phase 3: the Worker enforces the same limit). The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
+3. **Get meal options.** Pick Breakfast, Lunch or Dinner. 6 complete-meal ideas (the AI is asked for 2 spare, in case some are dropped by the checks below) for that meal type, matching diet and dislikes, using food I already have where it fits. Each shows what it uses and how many items are missing.
+4. **Change up the options.** "Generate New Ideas" replaces unpicked meals. An optional hint such as "soups" or "quick" steers it. After a tap it is disabled for 1 minute with a countdown, and the Worker enforces the same limit. Each Generate tells the AI not to repeat the last 60 ideas for that diet and meal type, and the code drops any repeat. The list stays fixed until I ask: the last ideas shown for each diet and meal type are kept automatically, and switching diet or meal type never generates.
 5. **Pick meals and set servings** for each one.
 6. **Review the shopping list.** Items the app thinks I have are moved to a separate, visible "Items on Hand" list, never dropped silently. "Buy it" moves one back. More photos can be added to narrow it further.
 7. **Trim by hand.** Tap "Have it" on a spice or anything else. Tap again to undo.
@@ -86,7 +86,7 @@ The iPhone talks only to my own small backend, which holds the API key and calls
 | AI call | Input | Output (structured JSON) |
 | --- | --- | --- |
 | Scan photos | One photo per call, area (fridge, freezer or pantry) | Item name, amount (enough, low, unsure), confidence |
-| Suggest meals | Meal type, confirmed items, diet, dislikes, hint, recent meals | Meal name, short description, items used, items missing |
+| Suggest meals | Meal type, every item on hand (any amount), diet, dislikes, hint, recent meal names | Meal name, short description, 2 main ingredients, items used, items missing |
 | Build ingredients | Chosen meals, confirmed items | Per-serving ingredients, matching on-hand item if any, perishable flag |
 
 Plain code scales servings, merges duplicate ingredients, subtracts on-hand items, applies cooked meals and saves everything. Mismatched units stay as separate lines. Ingredients are generated only for chosen meals, which saves tokens.
@@ -120,7 +120,10 @@ The app removes something from my shopping list only when there is good evidence
 - Check every AI response has the expected fields. Retry once, then show a plain error. An unexpected amount is saved as "unsure" (R11).
 - A scan saves nothing. Only Confirm writes, as one all-or-nothing database batch.
 - Never overwrite saved inventory or lists with a failed or empty response.
-- Check meal ingredients against my dislikes in code, in addition to asking the AI.
+- Check meal ingredients against my dislikes in code, in addition to asking the AI. A keyword match anywhere in a meal drops it ("mushrooms" also catches "mushroom").
+- `items_used` must name items in my kitchen; anything else moves to the missing list, so it lands on the shopping list (R11).
+- A failed Generate never replaces the ideas on screen.
+- Dislikes: a list with an X to remove each. 1 to 40 characters each, no duplicates in any capitalization, at most 50. Treated as dislikes, not allergies.
 - If a photo is too dark or blurry to read, ask for a retake.
 
 **Security, sized for one user**
@@ -140,7 +143,7 @@ Test the riskiest part, reading my photos, before building any screens.
 | 0. Prove the AI | No code. Run real photos through the exact app model in the Claude Console Playground, then meals. Results in `docs/phase0-results.md` | Item lists and meal ideas are good enough to be useful |
 | 1. Shell | Five screens with fake data, on the iPhone | I can click through a whole session from my Home Screen |
 | 2. Kitchen scan | Backend, passcode, database, photo scan. Ideas, List and Cook stay on fake data, and marking a meal cooked doesn't change the saved kitchen yet | Confirmed items survive closing the app |
-| 3. Meals | Settings, meal options, new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown | Options respect diet and dislikes |
+| 3. Meals | Settings (diet, dislikes list, servings), meal options with meal prompt v3, new ideas, servings. Saves ideas, settings and the Current Period. The Worker enforces the Generate cooldown. Marking cooked saves the mark but doesn't change the saved kitchen yet | Options respect diet and dislikes |
 | 4. List and cooked | Ingredients, subtraction, "Have it", copy, mark cooked | One real pickup planned end to end |
 | 5. Trial | Use it for 2 pickups | I decide whether it is worth paying for |
 
@@ -169,6 +172,16 @@ The estimate assumes 8 planning sessions a month, each 30,000 tokens in and 5,00
 
 - **Hosting:** the [Workers Free plan](https://developers.cloudflare.com/workers/platform/pricing/) lists 100,000 requests a day, 10 ms CPU time per request, and D1 with 5 GB storage.
 - **Development:** a Claude [project uses the plan's limits faster](https://code.claude.com/docs/en/claude-projects) than a single session does.
+
+## Ideas for later (not in v1.0)
+
+Raised by John on Dec 17, 2026. Not built until he asks.
+
+- **Item library.** One entry per item regardless of capitalization ("ketchup" = "Ketchup"), built up over time from what I buy.
+- **Variants and brands.** More columns or tables for variants ("sugar free ketchup", "regular ketchup") and, later, brands.
+- **Favorites.** Mark library items I like, and let Generate favor them. This changes the meal prompt, so it needs a prompt version and a test.
+- **New-item check.** When adding an item the library doesn't know, ask "Are you sure you want to add [item]?"
+- **Idea quality.** If several Generates in a row find nothing good, capture why (a quick "not this" reason) to improve the prompt.
 
 ## Open decisions
 

@@ -1,57 +1,27 @@
-// Grocery app, Phase 2: the Kitchen is real.
-// Inventory and photo scans go through the Worker (worker.js) and are saved
-// in D1. Ideas, List and Cook still use fake data until Phases 3 and 4, and
-// reloading the page resets them.
+// Grocery app, Phase 3: Kitchen, Settings, Ideas and the Current Period are
+// real and saved in D1 through the Worker (worker.js). The List is built from
+// your picked meals. Marking a meal cooked doesn't change the saved kitchen
+// until Phase 4.
 
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Constants, and the fake meals still used by Ideas, List and Cook.
+// Constants
 // ---------------------------------------------------------------------------
 
 const AREAS = ['fridge', 'freezer', 'pantry'];
 const AREA_LABEL = { fridge: 'Fridge', freezer: 'Freezer', pantry: 'Pantry' };
 const DIETS = ['Keto', 'Low-carb', 'No Diet'];
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner'];
-const SHOWN_IDEAS = 4;            // DESIGN.md says about 10; fake data shows fewer.
-const GENERATE_COOLDOWN_MS = 60 * 1000; // Phase 3: the Worker must enforce this too.
+const MAX_DISLIKE = 40;          // characters; the Worker enforces the same
 const MAX_PHOTOS = 5;            // per scan; each photo is its own Worker request
 const MAX_PHOTO_EDGE = 1568;     // px; Claude does not resize images this size
 const PASSCODE_KEY = 'grocery-passcode';
 const UNREAD_MESSAGE = 'Unable to read photo(s). Unread photos were disregarded.';
 
-// Meal idea pool per meal type: [name, description, 2 main ingredients, items used, items missing].
-// Phase 3 note: the meal prompt must return the 2 main ingredients too.
-const FAKE_MEALS = {
-  Breakfast: [
-    ['Bacon and Egg Scramble', 'Soft eggs with crisp bacon and spinach.', ['eggs', 'bacon'], ['eggs', 'bacon', 'butter'], ['spinach']],
-    ['Breakfast Burritos', 'Eggs, black beans and salsa in a tortilla.', ['eggs', 'tortillas'], ['eggs', 'black beans'], ['tortillas', 'salsa', 'cheddar cheese']],
-    ['Italian Frittata', 'Baked eggs with parmesan and peppers.', ['eggs', 'bell pepper'], ['eggs', 'grated parmesan cheese'], ['bell pepper', 'onion']],
-    ['Huevos Rancheros', 'Fried eggs over beans and tomato sauce.', ['eggs', 'black beans'], ['eggs', 'black beans', 'tomato sauce'], ['corn tortillas', 'avocado']],
-    ['Greek Yogurt Bowl', 'Yogurt with berries and nuts.', ['Greek yogurt', 'berries'], [], ['Greek yogurt', 'berries', 'almonds']],
-    ['Sausage Egg Muffins', 'Make-ahead egg cups with sausage.', ['eggs', 'breakfast sausage'], ['eggs', 'milk'], ['breakfast sausage', 'cheddar cheese']],
-  ],
-  Lunch: [
-    ['Chicken Burrito Bowl', 'Rice, beans, chicken and salsa.', ['chicken breasts', 'white rice'], ['white rice', 'black beans'], ['chicken breasts', 'salsa', 'lettuce']],
-    ['Tuna Salad Lettuce Wraps', 'Tuna with mayonnaise and celery in lettuce.', ['tuna', 'lettuce'], [], ['tuna', 'mayonnaise', 'lettuce']],
-    ['Minestrone Soup', 'Vegetable and bean soup with pasta.', ['kidney beans', 'zucchini'], ['chicken broth', 'tomato sauce'], ['zucchini', 'small pasta', 'kidney beans']],
-    ['BLT Salad', 'Bacon, lettuce and tomato with ranch.', ['bacon', 'romaine lettuce'], ['bacon'], ['romaine lettuce', 'tomatoes', 'ranch dressing']],
-    ['Chicken Quesadillas', 'Chicken and cheese in toasted tortillas.', ['cooked chicken', 'tortillas'], ['butter'], ['tortillas', 'cooked chicken', 'cheddar cheese']],
-    ['Turkey Club Sandwich', 'Turkey, bacon and avocado on toast.', ['turkey', 'bread'], ['bacon'], ['turkey', 'bread', 'avocado']],
-  ],
-  Dinner: [
-    ['Chicken Parmesan', 'Breaded chicken with tomato sauce and cheese.', ['chicken breasts', 'tomato sauce'], ['tomato sauce', 'grated parmesan cheese', 'eggs'], ['chicken breasts', 'mozzarella cheese', 'breadcrumbs']],
-    ['Beef Tacos', 'Seasoned beef with lettuce, cheese and salsa.', ['ground beef', 'taco shells'], [], ['ground beef', 'taco shells', 'lettuce', 'salsa']],
-    ['Chicken Tortilla Soup', 'Brothy soup with chicken, beans and lime.', ['chicken thighs', 'chicken broth'], ['chicken broth', 'black beans'], ['chicken thighs', 'lime', 'tortilla chips']],
-    ['Spaghetti and Meatballs', 'Meatballs simmered in tomato sauce.', ['ground beef', 'spaghetti'], ['tomato sauce', 'eggs', 'grated parmesan cheese'], ['ground beef', 'spaghetti']],
-    ['Pot Roast', 'Slow-cooked beef with carrots and potatoes.', ['chuck roast', 'potatoes'], ['chicken broth'], ['chuck roast', 'carrots', 'potatoes']],
-    ['Chicken Fajitas', 'Peppers, onions and chicken with tortillas.', ['chicken breasts', 'bell peppers'], ['white rice'], ['chicken breasts', 'bell peppers', 'tortillas']],
-  ],
-};
-
 // ---------------------------------------------------------------------------
 // The data seam. Every screen gets data only through `api`.
-// Kitchen calls go to the Worker. Meal ideas are still fake (Phase 3).
+// Every call goes to the Worker.
 // ---------------------------------------------------------------------------
 
 let nextId = 1;
@@ -59,7 +29,7 @@ const newId = () => nextId++;
 
 // An error with a message that is safe to show the user.
 class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, data) { super(message); this.status = status; this.data = data || {}; }
 }
 
 // Every request to the Worker goes through here. It sends the passcode,
@@ -82,14 +52,14 @@ async function callWorker(method, path, body) {
     state.needPasscode = true;
     throw new ApiError('Wrong passcode.', 401);
   }
-  if (!res.ok) throw new ApiError((data && data.error) || `Something went wrong (${res.status}). Nothing was saved.`, res.status);
+  if (!res.ok) throw new ApiError((data && data.error) || `Something went wrong (${res.status}). Nothing was saved.`, res.status, data);
   if (!data) throw new ApiError('The server sent an unreadable reply. Nothing was saved.', res.status);
   return data;
 }
 
 const api = {
-  async getInventory() {
-    return (await callWorker('GET', '/api/inventory')).items;
+  async getState() {
+    return callWorker('GET', '/api/state');
   },
   async addItem(name, area) {
     return (await callWorker('POST', '/api/inventory', { name, area })).items;
@@ -104,22 +74,36 @@ const api = {
   async confirmScan(area, items) {
     return (await callWorker('POST', '/api/scan/confirm', { area, items })).items;
   },
-  // The only call that would reach the AI model. Fake: returns `count` meals
-  // from the pool, preferring ones not in `avoid`, never ones in `keep`.
-  generateMeals(mealType, diet, hint, count, avoid, keep) {
-    if (!state.pool[mealType]) {
-      state.pool[mealType] = FAKE_MEALS[mealType].map(([name, description, main, used, missing]) => ({
-        id: newId(), name, description, meal_type: mealType, main_ingredients: main, items_used: used, items_missing: missing,
-      }));
-    }
-    const pool = state.pool[mealType].filter(m => !keep.includes(m.id));
-    return [...pool.filter(m => !avoid.includes(m.id)), ...pool.filter(m => avoid.includes(m.id))].slice(0, count);
+  async saveSettings(changes) {
+    return (await callWorker('PUT', '/api/settings', changes)).settings;
+  },
+  async addDislike(name) {
+    return (await callWorker('POST', '/api/dislikes', { name })).dislikes;
+  },
+  async removeDislike(id) {
+    return (await callWorker('DELETE', `/api/dislikes/${id}`)).dislikes;
+  },
+  // The only call that reaches the AI for meals. Returns { ideas, cooldownUntil }.
+  async generate(mealType, diet, hint, keepIds) {
+    return callWorker('POST', '/api/generate', { mealType, diet, hint, keepIds });
+  },
+  async pick(mealId, servings) {
+    return (await callWorker('POST', '/api/period', { mealId, servings })).period;
+  },
+  async unpick(periodId) {
+    return (await callWorker('DELETE', `/api/period/${periodId}`)).period;
+  },
+  async updatePeriodMeal(periodId, changes) {
+    return (await callWorker('PATCH', `/api/period/${periodId}`, changes)).period;
+  },
+  async newPeriod(carryIds) {
+    return (await callWorker('POST', '/api/period/new', { carryIds })).period;
   },
 };
 
 // ---------------------------------------------------------------------------
-// App state. Inventory comes from D1; everything else is in memory until
-// Phases 3 and 4.
+// App state. Loaded from D1 at start-up; the List and the "Have it" taps
+// stay in memory until Phase 4.
 // ---------------------------------------------------------------------------
 
 const state = {
@@ -140,17 +124,18 @@ const state = {
   scan: null,               // draft: { area, photoUrls, items: [{name, amount, ticked}], could_not_identify, unread }
   mealType: 'Dinner',
   diet: null,               // Ideas diet filter; starts from the Settings default
-  pool: {},                 // fake only: mealType -> all fake meals
-  ideas: {},                // 'diet|mealType' -> ids of the last ideas shown (kept automatically)
-  cooldownUntil: 0,
+  ideas: {},                // 'diet|mealType' -> the last ideas shown (saved)
+  generating: false,
+  cooldownUntil: 0,         // set by the Worker
+  dislikes: [],             // [{ id, name }]
+  dislikeText: '',
   detailId: null,           // meal open in the detail view
-  chosen: [],               // Current Period: [{ meal, servings, status: 'chosen'|'cooked', removed: [], carried }]
+  chosen: [],               // Current Period (saved): [{ id, meal, servings, status: 'chosen'|'cooked', carried, removed: [] }]
   override: {},             // item name -> 'have' | 'buy' (taps on the List screen)
   stillHave: null,          // index into chosen, while asking "Still have any of these?"
   periodStep: null,         // null | 'confirm' | 'carry'
-  settings: { diet: 'Keto', dislikes: '', servings: 2 },
+  settings: { diet: 'Keto', servings: 2 },
 };
-state.diet = state.settings.diet;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -179,11 +164,19 @@ function findInventory(name) {
 }
 
 function findMeal(id) {
-  for (const type of Object.keys(state.pool)) {
-    const m = state.pool[type].find(p => p.id === id);
+  for (const list of Object.values(state.ideas)) {
+    const m = list.find(p => p.id === id);
     if (m) return m;
   }
-  return null;
+  const c = state.chosen.find(p => p.meal.id === id);
+  return c ? c.meal : null;
+}
+
+// The saved Current Period, keeping what cooking removed in this session
+// (that part is not saved until Phase 4).
+function setPeriod(period) {
+  const removed = new Map(state.chosen.map(c => [c.id, c.removed]));
+  state.chosen = period.map(p => ({ ...p, removed: removed.get(p.id) || [] }));
 }
 
 function chosenEntry(mealId) {
@@ -270,22 +263,20 @@ const screens = {
   },
 
   ideas() {
-    const ids = state.ideas[ideasKey()] || [];
+    const ideas = state.ideas[ideasKey()] || [];
     const wait = cooldownLeft();
-    let html = `<div class="fake">Phase 1: ideas are fake. The hint is not used yet.</div>`;
-    html += `<div class="seg">${MEAL_TYPES.map(t =>
+    let html = `<div class="seg">${MEAL_TYPES.map(t =>
       `<button data-action="meal-type" data-type="${t}" aria-pressed="${state.mealType === t}">${t}</button>`).join('')}</div>`;
     html += `<div class="seg">${DIETS.map(d =>
       `<button data-action="idea-diet" data-diet="${d}" aria-pressed="${state.diet === d}">${d}</button>`).join('')}</div>`;
     html += `<input type="text" id="hint" placeholder="Optional hint, e.g. soups, quick" value="${esc(state.hint)}">
-      <p><button class="primary" data-action="generate" ${wait ? 'disabled' : ''}>Generate New Ideas</button></p>
+      <p><button class="primary" data-action="generate" ${wait || state.generating ? 'disabled' : ''}>${state.generating ? 'Generating…' : 'Generate New Ideas'}</button></p>
       <p class="muted" id="cooldown">${wait ? `Available again in ${wait}s` : ''}</p>`;
 
-    if (!ids.length) {
+    if (!ideas.length) {
       html += `<p class="muted">Tap Generate New Ideas to find new meals!</p>`;
     }
-    for (const id of ids) {
-      const m = findMeal(id);
+    for (const m of ideas) {
       const picked = chosenEntry(m.id);
       html += `<div class="card tap" data-action="detail" data-id="${m.id}"><div class="row"><div class="grow"><strong>${esc(m.name)}</strong>
           <div class="muted">${m.main_ingredients.map(esc).join(', ')} · Missing Ingredients: ${m.items_missing.length}</div></div>
@@ -304,7 +295,7 @@ const screens = {
   list() {
     const { buy, onHand } = buildList();
     if (!buy.length && !onHand.length) return `<p class="muted">Pick meals on the Ideas screen to build a list.</p>`;
-    let html = `<div class="fake">Phase 1: quantities come in Phase 4.</div>`;
+    let html = `<div class="fake">Quantities come in Phase 4.</div>`;
     html += `<h2>To buy (${buy.length})</h2>`;
     for (const line of buy) {
       html += `<div class="card row"><div class="grow">${esc(line.name)}
@@ -324,7 +315,7 @@ const screens = {
   },
 
   cook() {
-    let html = `<div class="fake">Phase 2: marking a meal cooked doesn't change your saved kitchen yet.</div><h2>Current Period</h2>`;
+    let html = `<div class="fake">Marking a meal cooked doesn't change your saved kitchen until Phase 4.</div><h2>Current Period</h2>`;
     if (!state.chosen.length) html += `<p class="muted">No meals picked yet.</p>`;
     if (state.stillHave !== null) {
       const c = state.chosen[state.stillHave];
@@ -347,11 +338,18 @@ const screens = {
 
   settings() {
     const s = state.settings;
-    return `<div class="fake">Phase 1: settings are not saved yet.</div>
-      <h2>Default diet</h2><div class="seg">${DIETS.map(d =>
+    let html = `<h2>Default diet</h2><div class="seg">${DIETS.map(d =>
         `<button data-action="diet" data-diet="${d}" aria-pressed="${s.diet === d}">${d}</button>`).join('')}</div>
-      <h2>Dislikes</h2><textarea id="dislikes" placeholder="One per line">${esc(s.dislikes)}</textarea>
+      <h2>Dislikes</h2><div class="card">`;
+    if (!state.dislikes.length) html += `<p class="muted">None yet.</p>`;
+    for (const d of state.dislikes) {
+      html += `<div class="row"><span class="grow">${esc(d.name)}</span>
+        <button class="small" data-action="dislike-remove" data-id="${d.id}" aria-label="Remove ${esc(d.name)}">✕</button></div>`;
+    }
+    html += `<div class="row"><input type="text" class="grow" id="dislike-add" maxlength="${MAX_DISLIKE}" placeholder="Add a dislike" value="${esc(state.dislikeText)}">
+        <button class="small" data-action="dislike-add">Add</button></div></div>
       <h2>Default servings</h2><input type="number" id="servings" min="1" max="12" value="${s.servings}">`;
+    return html;
   },
 };
 
@@ -435,7 +433,15 @@ async function loadInventory() {
   state.loadError = '';
   render();
   try {
-    state.inventory = await api.getInventory();
+    const data = await api.getState();
+    state.inventory = data.items;
+    state.settings = data.settings;
+    if (!state.diet) state.diet = data.settings.diet;
+    state.dislikes = data.dislikes;
+    state.ideas = data.ideas;
+    setPeriod(data.period);
+    state.cooldownUntil = data.cooldownUntil;
+    if (cooldownLeft()) startCooldownTimer();
   } catch (err) {
     if (err.status === 401) state.passcodeError = Boolean(localStorage.getItem(PASSCODE_KEY));
     else state.loadError = `Couldn't load your kitchen. ${err.message}`;
@@ -572,28 +578,41 @@ const actions = {
   },
   'meal-type': el => { state.mealType = el.dataset.type; },
   'idea-diet': el => { state.diet = el.dataset.diet; },   // never generates
-  generate: () => {
-    if (cooldownLeft()) return;
-    // Keep picked ideas; replace the rest with new ones.
+  generate: async () => {
+    if (cooldownLeft() || state.generating) return;
+    // Keep picked ideas; the Worker replaces the rest with new ones. If it
+    // fails, the ideas on screen stay as they are.
     const shown = state.ideas[ideasKey()] || [];
-    const keep = shown.filter(id => chosenEntry(id));
-    const fresh = api.generateMeals(state.mealType, state.diet, state.hint, SHOWN_IDEAS - keep.length, shown, keep)
-      .map(m => m.id);
-    state.ideas[ideasKey()] = [...keep, ...fresh];
-    state.cooldownUntil = Date.now() + GENERATE_COOLDOWN_MS;
-    startCooldownTimer();
+    const keepIds = shown.filter(m => chosenEntry(m.id)).map(m => m.id);
+    const forKey = ideasKey();
+    state.generating = true;
+    render();
+    try {
+      const res = await api.generate(state.mealType, state.diet, state.hint, keepIds);
+      state.ideas[forKey] = res.ideas;
+      state.cooldownUntil = res.cooldownUntil;
+    } catch (err) {
+      if (err.data.cooldownUntil) state.cooldownUntil = err.data.cooldownUntil;
+      if (err.status !== 401) toast(err.message);
+    } finally {
+      state.generating = false;
+      startCooldownTimer();
+    }
   },
   detail: el => { state.detailId = Number(el.dataset.id); },
   'close-sheet': () => { state.detailId = null; },
-  pick: el => {
+  pick: async el => {
     const id = Number(el.dataset.id);
-    const idx = state.chosen.findIndex(c => c.meal.id === id && c.status === 'chosen');
-    if (idx >= 0) state.chosen.splice(idx, 1);
-    else state.chosen.push({ meal: findMeal(id), servings: state.settings.servings, status: 'chosen', removed: [], carried: false });
+    const c = chosenEntry(id);
+    const period = await save(() => (c ? api.unpick(c.id) : api.pick(id, state.settings.servings)));
+    if (period) setPeriod(period);
   },
-  servings: el => {
+  servings: async el => {
     const c = chosenEntry(Number(el.dataset.id));
-    c.servings = Math.min(12, Math.max(1, c.servings + Number(el.dataset.step)));
+    const servings = Math.min(12, Math.max(1, c.servings + Number(el.dataset.step)));
+    if (servings === c.servings) return;
+    const period = await save(() => api.updatePeriodMeal(c.id, { servings }));
+    if (period) setPeriod(period);
   },
   'have-it': el => { state.override[key(el.dataset.name)] = 'have'; },
   'buy-it': el => { state.override[key(el.dataset.name)] = 'buy'; },
@@ -608,9 +627,14 @@ const actions = {
       toast('Copy failed. Try again.');
     }
   },
-  'mark-cooked': el => {
+  'mark-cooked': async el => {
     // DESIGN.md on-hand rule 4: cooking removes the meal's on-hand ingredients.
-    const c = state.chosen[el.dataset.i];
+    // The cooked mark is saved; the kitchen change is not, until Phase 4.
+    let c = state.chosen[el.dataset.i];
+    const period = await save(() => api.updatePeriodMeal(c.id, { status: 'cooked' }));
+    if (!period) return;
+    setPeriod(period);
+    c = state.chosen[el.dataset.i];
     c.removed = state.inventory.filter(i => c.meal.items_used.some(n => key(n) === key(i.name)));
     state.inventory = state.inventory.filter(i => !c.removed.includes(i));
     c.status = 'cooked';
@@ -624,9 +648,13 @@ const actions = {
     });
     state.stillHave = null;
   },
-  'undo-cooked': el => {
+  'undo-cooked': async el => {
     // DESIGN.md on-hand rule 5: undo restores what cooking removed.
-    const c = state.chosen[el.dataset.i];
+    let c = state.chosen[el.dataset.i];
+    const period = await save(() => api.updatePeriodMeal(c.id, { status: 'chosen' }));
+    if (!period) return;
+    setPeriod(period);
+    c = state.chosen[el.dataset.i];
     for (const item of c.removed) if (!findInventory(item.name)) state.inventory.push(item);
     c.removed = [];
     c.status = 'chosen';
@@ -635,17 +663,32 @@ const actions = {
   'period-start': () => { state.periodStep = 'confirm'; },
   'period-cancel': () => { state.periodStep = null; },
   'period-yes': () => { state.periodStep = 'carry'; },
-  'period-carry': () => {
-    // Keep only the ticked uncooked meals, marked as carried over.
-    const keep = [...document.querySelectorAll('.carry:checked')].map(box => state.chosen[box.dataset.i]);
-    keep.forEach(c => { c.carried = true; });
-    state.chosen = keep;
+  'period-carry': async () => {
+    // Keep only the ticked uncooked meals, marked as carried over. Saved in
+    // one all-or-nothing step; if it fails, nothing changes.
+    const carryIds = [...document.querySelectorAll('.carry:checked')].map(box => state.chosen[box.dataset.i].id);
+    const period = await save(() => api.newPeriod(carryIds));
+    if (!period) return;
+    setPeriod(period);
     state.override = {};
     state.stillHave = null;
     state.periodStep = null;
     toast('New Period started');
   },
-  diet: el => { state.settings.diet = el.dataset.diet; state.diet = el.dataset.diet; },
+  diet: async el => {
+    const settings = await save(() => api.saveSettings({ diet: el.dataset.diet }));
+    if (settings) { state.settings = settings; state.diet = settings.diet; }
+  },
+  'dislike-add': async () => {
+    const name = state.dislikeText.trim();
+    if (!name) return;
+    const dislikes = await save(() => api.addDislike(name));
+    if (dislikes) { state.dislikes = dislikes; state.dislikeText = ''; }
+  },
+  'dislike-remove': async el => {
+    const dislikes = await save(() => api.removeDislike(Number(el.dataset.id)));
+    if (dislikes) state.dislikes = dislikes;
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -745,6 +788,7 @@ document.addEventListener('focusout', e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'inv-add') state.manualText = e.target.value;
   if (e.target.id === 'hint') state.hint = e.target.value;
+  if (e.target.id === 'dislike-add') state.dislikeText = e.target.value;
 });
 
 document.addEventListener('change', e => {
@@ -756,12 +800,13 @@ document.addEventListener('change', e => {
     scanPhotos(files.slice(0, MAX_PHOTOS), state.uploadArea);
   } else if (el.dataset.action === 'scan-name') {
     state.scan.items[el.dataset.i].name = el.value;
-  } else if (el.id === 'dislikes') {
-    state.settings.dislikes = el.value;
   } else if (el.id === 'servings') {
     const n = Number(el.value);
-    if (n >= 1 && n <= 12) state.settings.servings = n;
-    else el.value = state.settings.servings;
+    if (!Number.isInteger(n) || n < 1 || n > 12) { el.value = state.settings.servings; return; }
+    save(() => api.saveSettings({ servings: n })).then(settings => {
+      if (settings) state.settings = settings;
+      render();
+    });
   }
 });
 

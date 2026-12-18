@@ -1,5 +1,5 @@
 -- Grocery app database (Cloudflare D1, which is SQLite).
--- Phase 2 stores only the kitchen inventory. Later phases add tables.
+-- Phase 2: kitchen inventory. Phase 3: settings, dislikes, meals, Current Period.
 --
 -- Apply it once to the real database:
 --   npx wrangler d1 execute grocery-app --remote --file=./schema.sql
@@ -17,3 +17,55 @@ CREATE TABLE IF NOT EXISTS inventory (
 -- One row per item name per area ("Milk" and "milk" count as the same name).
 CREATE UNIQUE INDEX IF NOT EXISTS inventory_name_area
   ON inventory (name COLLATE NOCASE, area);
+
+-- ---------------------------------------------------------------------------
+-- Phase 3: settings, dislikes, meal ideas and the Current Period.
+-- ---------------------------------------------------------------------------
+
+-- Simple settings: one row per setting. Values are text.
+--   diet          Keto | Low-carb | No Diet
+--   servings      1 to 12
+--   generate_at   when Generate last called the AI (UTC), for the 1-minute wait
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dislikes (
+  id    INTEGER PRIMARY KEY AUTOINCREMENT,
+  name  TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+  added TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dislikes_name ON dislikes (name COLLATE NOCASE);
+
+-- Every meal idea the AI returned and you were shown. Lists are JSON arrays.
+CREATE TABLE IF NOT EXISTS meals (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  name             TEXT NOT NULL,
+  description      TEXT NOT NULL,
+  meal_type        TEXT NOT NULL CHECK (meal_type IN ('Breakfast', 'Lunch', 'Dinner')),
+  diet             TEXT NOT NULL CHECK (diet IN ('Keto', 'Low-carb', 'No Diet')),
+  main_ingredients TEXT NOT NULL,
+  items_used       TEXT NOT NULL,
+  items_missing    TEXT NOT NULL,
+  prompt_version   TEXT NOT NULL,
+  created          TEXT NOT NULL
+);
+
+-- The ideas last shown for each diet and meal type (meal ids, in order).
+CREATE TABLE IF NOT EXISTS idea_sets (
+  diet      TEXT NOT NULL,
+  meal_type TEXT NOT NULL,
+  meal_ids  TEXT NOT NULL,
+  PRIMARY KEY (diet, meal_type)
+);
+
+-- The Current Period: meals you picked.
+CREATE TABLE IF NOT EXISTS period_meals (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  meal_id  INTEGER NOT NULL REFERENCES meals (id),
+  servings INTEGER NOT NULL CHECK (servings BETWEEN 1 AND 12),
+  status   TEXT NOT NULL CHECK (status IN ('chosen', 'cooked')),
+  carried  INTEGER NOT NULL DEFAULT 0 CHECK (carried IN (0, 1)),
+  added    TEXT NOT NULL
+);
