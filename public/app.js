@@ -596,12 +596,15 @@ const actions = {
     // The Worker replaces all 6 ideas with new ones (C3); picked meals stay
     // on Cook. If it fails, the ideas on screen stay as they are.
     const forKey = ideasKey();
+    const hadPicked = (state.ideas[forKey] || []).some(m => chosenEntry(m.id));
     state.generating = true;
     render();
     try {
       const res = await api.generate(state.mealType, state.diet, state.hint);
       state.ideas[forKey] = res.ideas;
       state.cooldownUntil = res.cooldownUntil;
+      // C5: only after a successful Generate, and only if a card being replaced was picked.
+      if (hadPicked) toast('Picked ideas added to Period!');
     } catch (err) {
       if (err.data.cooldownUntil) state.cooldownUntil = err.data.cooldownUntil;
       if (err.status !== 401) toast(err.message);
