@@ -155,5 +155,5 @@ Open http://localhost:8787. This uses a local copy of the database, not your rea
 - [ ] Ideas starts blank. "Generate New Ideas" sits below the hint, then greys out with a 30-second countdown.
 - [ ] Switching diet or meal type shows the last ideas for that pair, or blank, and never generates.
 - [ ] Cards show 2 main ingredients and the Missing count. Pick adds the meal. Tapping the card opens all ingredients and what's missing.
-- [ ] Cook: "Start a new Period" asks to confirm (No changes nothing), then lists only uncooked meals to carry over (skipped when every meal is cooked). Cancel on the second prompt also changes nothing.
+- [ ] Cook: "Start a new Period" asks to confirm (Cancel changes nothing), then lists only uncooked meals to carry over (skipped when every meal is cooked). Cancel on the second prompt also changes nothing.
 - [ ] Carried-over meals' ingredients show on the List with "check", even ones marked "enough".

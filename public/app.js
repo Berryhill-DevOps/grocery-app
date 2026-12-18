@@ -152,6 +152,7 @@ const state = {
   stillHave: null,          // { periodId, items: [{ id, name, area, ticked }] } while the Mark cooked pop-up is open
   clearArea: null,          // area whose "Clear All" is waiting to be confirmed
   periodStep: null,         // null | 'confirm' | 'carry'
+  carryTicked: new Set(),   // period meal ids ticked to carry over (kept here so a redraw keeps them)
   settings: { diet: 'Keto', servings: 2 },
 };
 
@@ -489,7 +490,7 @@ function scanReview() {
   html += `<div class="row"><input type="text" class="grow" id="scan-add" placeholder="Add a missed item">
       <button class="small" data-action="scan-add">Add</button></div>
     <div class="buttons"><button data-action="scan-cancel">Cancel</button>
-      <button class="primary" data-action="scan-confirm" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : 'Confirm'}</button></div></div>`;
+      ${saveButton('scan-confirm', 'Confirm')}</div></div>`;
   return html;
 }
 
@@ -516,13 +517,21 @@ async function startPeriod(carryIds) {
   toast('New Period started');
 }
 
-// Pop-up sheets drawn over the current screen.
+// The main button of a pop-up or review that saves: greyed out with
+// "Saving…" while the save runs, the same everywhere.
+function saveButton(action, label) {
+  return `<button class="primary" data-action="${action}" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Saving…' : label}</button>`;
+}
+
+// Pop-up sheets drawn over the current screen. Every pop-up closes only
+// through its own buttons (Cancel/Close or the named action), never by a
+// tap outside it.
 function overlay() {
   if (state.detailId !== null) {
     const m = findMeal(state.detailId);
     const have = m.items_used.map(n => `<li>${esc(n)} <span class="muted">· have</span></li>`).join('');
     const need = m.items_missing.map(n => `<li>${esc(n)}</li>`).join('');
-    return `<div class="overlay" data-action="close-sheet"><div class="sheet" data-sheet>
+    return `<div class="overlay"><div class="sheet" data-sheet>
       <h3>${esc(m.name)}</h3><p class="muted">${esc(m.description)}</p>
       <h2>All ingredients</h2><ul>${have}${need}</ul>
       <h2>Missing (${m.items_missing.length})</h2>
@@ -538,7 +547,7 @@ function overlay() {
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Still have any of these?</h3>
       <p class="muted">Marking this meal cooked removes these from your kitchen. Select any you still have.</p>${rows}
       <div class="buttons"><button data-action="still-have-cancel">Cancel</button>
-        <button class="primary" data-action="still-have-done">Done</button></div></div></div>`;
+        ${saveButton('still-have-done', 'Done')}</div></div></div>`;
   }
   if (state.clearArea) {
     const label = AREA_LABEL[state.clearArea];
@@ -546,22 +555,22 @@ function overlay() {
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Clear all ${label} items?</h3>
       <p class="muted">This removes ${count} item${count === 1 ? '' : 's'} from your ${label}.</p>
       <div class="buttons"><button data-action="clear-cancel">Cancel</button>
-        <button class="primary" data-action="clear-yes">Clear All</button></div></div></div>`;
+        ${saveButton('clear-yes', 'Clear All')}</div></div></div>`;
   }
   if (state.periodStep === 'confirm') {
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Start a new Period?</h3>
-      <div class="buttons"><button data-action="period-cancel">No</button>
-        <button class="primary" data-action="period-yes">Yes</button></div></div></div>`;
+      <div class="buttons"><button data-action="period-cancel">Cancel</button>
+        ${saveButton('period-yes', 'Start a new Period')}</div></div></div>`;
   }
   if (state.periodStep === 'carry') {
     const uncooked = state.chosen.map((c, i) => ({ c, i })).filter(x => x.c.status === 'chosen');
     const rows = uncooked.map(({ c, i }) =>
-      `<label class="row"><input type="checkbox" class="carry" data-i="${i}"> ${esc(c.meal.name)}</label>`).join('');
+      `<label class="row"><input type="checkbox" class="carry" data-i="${i}" ${state.carryTicked.has(c.id) ? 'checked' : ''}> ${esc(c.meal.name)}</label>`).join('');
     // Only shown when at least one meal is uncooked (C6).
     return `<div class="overlay"><div class="sheet" data-sheet><h3>Carry over uncooked meals?</h3>
       <p class="muted">Select any to keep. Their ingredients go on the list as "check".</p>${rows}
       <div class="buttons"><button data-action="period-cancel">Cancel</button>
-        <button class="primary" data-action="period-carry">Start new Period</button></div></div></div>`;
+        ${saveButton('period-carry', 'Start a new Period')}</div></div></div>`;
   }
   return '';
 }
@@ -848,12 +857,11 @@ const actions = {
   'period-cancel': () => { state.periodStep = null; },
   'period-yes': async () => {
     // C6: with every meal cooked there is nothing to carry over, so start now.
-    if (state.chosen.some(c => c.status === 'chosen')) state.periodStep = 'carry';
+    if (state.chosen.some(c => c.status === 'chosen')) { state.carryTicked = new Set(); state.periodStep = 'carry'; }
     else await startPeriod([]);
   },
   'period-carry': async () => {
-    const carryIds = [...document.querySelectorAll('.carry:checked')].map(box => state.chosen[box.dataset.i].id);
-    await startPeriod(carryIds);
+    await startPeriod([...state.carryTicked]);
   },
   diet: async el => {
     const settings = await save(() => api.saveSettings({ diet: el.dataset.diet }));
@@ -930,8 +938,6 @@ document.addEventListener('click', async e => {
   if (e.target.closest('#menu-btn')) { toggleMenu($('#menu').style.display !== 'block'); return; }
   toggleMenu(false);
   const el = e.target.closest('[data-action]');
-  // Taps inside a sheet don't close it unless they hit a button inside it.
-  if (el && el.dataset.action === 'close-sheet' && e.target.closest('[data-sheet]') && !e.target.closest('button')) return;
   if (!el || el.matches('input[type=text]')) return;
   const action = actions[el.dataset.action];
   if (!action) return;
@@ -978,6 +984,9 @@ document.addEventListener('change', e => {
     el.value = '';                 // lets the same photo be picked again later
     if (files.length > MAX_PHOTOS) toast(`Only the first ${MAX_PHOTOS} photos were used.`);
     scanPhotos(files.slice(0, MAX_PHOTOS), state.uploadArea);
+  } else if (el.classList.contains('carry')) {
+    const id = state.chosen[el.dataset.i].id;
+    if (el.checked) state.carryTicked.add(id); else state.carryTicked.delete(id);
   } else if (el.classList.contains('still-have') && state.stillHave) {
     state.stillHave.items[el.dataset.i].ticked = el.checked;   // a redraw keeps the ticks
   } else if (el.dataset.action === 'scan-name') {
