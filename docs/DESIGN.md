@@ -97,8 +97,8 @@ Plain code scales servings, merges duplicate ingredients, subtracts on-hand item
 | `inventory` | name, area (fridge, freezer, pantry), amount (always "enough" since Phase 5 C12; old low rows were removed and unsure rows became on hand, logged as `amount_cleanup`), source (photo or manual), confirmed time (UTC). One row per name per area |
 | `inventory_qty` | optional typed amount for a Kitchen row: quantity (above 0, up to 1000) and unit. Photos never set it; a re-scan keeps it |
 | `dislikes` | name (1 to 40 characters, unique in any capitalization) |
-| `meals` | every idea shown: name, description, mode (Family or Just me, from PR 6), meal type, diet, main ingredients, items used, items missing, prompt version |
-| `idea_sets` | the last ideas shown for each mode, diet and meal type |
+| `meals` | every idea shown: name, description, mode (Family or Just me, from PR 6; the database refuses a Family diet on a Just me meal and the reverse), meal type, diet, main ingredients, items used, items missing, prompt version |
+| `idea_sets` | the last ideas shown for each diet and meal type. Each diet belongs to one mode, so this is one set per mode, diet and meal type; the "don't repeat" list works the same way |
 | `period_meals` | the Current Period: meal, servings, status (chosen or cooked), carried over |
 | `meal_ingredients` | per meal, built once: 1-serving quantity, unit and staple flag for each ingredient, prompt version |
 | `list_marks` | "Have it" and "Buy it" taps (Buy it also removes a "check"), cleared by a new Period |
@@ -111,7 +111,7 @@ The shopping list itself is not stored: it is worked out from the Current Period
 - **Healthy:** kid-friendly complete meals (protein, healthy fat, vegetables), no Keto or Low-carb limits.
 - **No preference:** anything kids like, with no health rule at all: pizza, hamburgers, chips, pop, sweet or carb-heavy meals. The complete-meal rule does not apply here.
 
-Family ideas are American everyday dishes (spaghetti and tacos count), with no other cuisines, and seafood only rarely. Family meals default to 5 servings and to the Healthy preset; both are set in Settings. My dislikes apply in both modes. Saved ideas, the "don't repeat" list and switching never generating all work per mode, diet and meal type. The C10 spoken-for rule covers Cook meals of both modes, since they share one Kitchen and one List.
+Family ideas are American everyday dishes (spaghetti and tacos count), with no other cuisines, and seafood only rarely. Family meals default to 5 servings and to the Healthy preset; both are set in Settings. My dislikes apply in both modes. Saved ideas, the "don't repeat" list and switching never generating all work per mode, diet and meal type. The C10 spoken-for rule covers Cook meals of both modes, since they share one Kitchen and one List. Meals saved before PR 6 became Just me: the Worker rebuilt the meals table once, all-or-nothing, and logged `meals_upgrade` with row counts before and after.
 
 **Diet presets** are short text rules sent with each request: Keto, Low-carb, No Diet for Just me; Healthy and No preference for Family. One preset at a time. No Diet favors meals built around a carb base. The rule text is in `docs/phase0-results.md`. Adding a preset means adding one entry. Any carb figures from AI are estimates.
 
@@ -168,7 +168,7 @@ Test the riskiest part, reading my photos, before building any screens.
 
 - Same 10 photos through each candidate model: count missed items and invented items. Invented items are the worse error.
 - A disliked food never appears in a meal's ingredients, including in sauces.
-- Meal prompt v6: run the Phase 0 meal test for Just me (ideas should match v5) and for Family with both presets (American, kid-friendly, rarely seafood; No preference allows pizza and similar). Scanning is unchanged, so the photos don't need a re-run.
+- Meal prompt v6: Generate a Dinner set live for Just me (ideas should feel like v5; its prompt text is word for word v5) and for Family with both presets (American, kid-friendly, rarely seafood; No preference allows pizza and similar). Record the result in `docs/phase0-results.md`. Scanning is unchanged, so the photos don't need a re-run.
 - A Kitchen item shared by 2 or more meals, with no typed amount, stays on the shopping list with "check". A typed amount that falls short keeps it on the list.
 - Two meals sharing an ingredient produce one correct total.
 - Changing servings from 2 to 4 doubles quantities.
